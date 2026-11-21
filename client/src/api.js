@@ -2,6 +2,8 @@ import axios from 'axios';
 
 const rawEnvUrl = import.meta.env.VITE_API_URL
   ? String(import.meta.env.VITE_API_URL).replace(/\/$/, '')
+  : import.meta.env.PROD
+  ? 'https://api.xn--ekipe-1ra.com/api'
   : '';
 
 const baseURL = rawEnvUrl

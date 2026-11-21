@@ -24,6 +24,8 @@ const allowedOrigins = [
     .split(',')
     .map((u) => u.trim().replace(/\/$/, ''))
     .filter(Boolean),
+  'https://xn--ekipe-1ra.com',
+  'https://www.xn--ekipe-1ra.com',
   'http://localhost:5173',
   'http://127.0.0.1:5173'
 ];

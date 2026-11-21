@@ -15,7 +15,16 @@ export default function App() {
   const fetchSession = useCallback(async () => {
     try {
       const { data } = await api.get('/auth/me');
-      setSession(data);
+      if (
+        data &&
+        typeof data === 'object' &&
+        (data.role === 'MODERATOR' || data.role === 'EMPLOYEE')
+      ) {
+        setSession(data);
+      } else {
+        clearAuthToken();
+        setSession(null);
+      }
     } catch (_) {
       clearAuthToken();
       setSession(null);
@@ -98,8 +107,10 @@ export default function App() {
       <Route
         path="/login"
         element={
-          session ? (
-            <Navigate to={session.role === 'MODERATOR' ? '/panel' : '/m'} replace />
+          session?.role === 'MODERATOR' ? (
+            <Navigate to="/panel" replace />
+          ) : session?.role === 'EMPLOYEE' ? (
+            <Navigate to="/m" replace />
           ) : (
             <AuthPage onAuthSuccess={setSession} />
           )
@@ -122,8 +133,10 @@ export default function App() {
       <Route
         path="*"
         element={
-          session ? (
-            <Navigate to={session.role === 'MODERATOR' ? '/panel' : '/m'} replace />
+          session?.role === 'MODERATOR' ? (
+            <Navigate to="/panel" replace />
+          ) : session?.role === 'EMPLOYEE' ? (
+            <Navigate to="/m" replace />
           ) : (
             <Navigate to="/login" replace />
           )
