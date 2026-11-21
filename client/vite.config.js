@@ -20,7 +20,8 @@ export default defineConfig({
         manualChunks: {
           'vendor-react': ['react', 'react-dom', 'react-router-dom'],
           'vendor-icons': ['lucide-react'],
-          'vendor-qr': ['qrcode.react', 'jsqr']
+          'vendor-qr': ['qrcode.react', 'jsqr'],
+          'vendor-sentry': ['@sentry/react']
         }
       }
     }

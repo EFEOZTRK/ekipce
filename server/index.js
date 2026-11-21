@@ -1,10 +1,25 @@
 require('dotenv').config();
+const Sentry = require('@sentry/node');
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const path = require('path');
 const fs = require('fs');
+
+const SENTRY_DSN =
+  process.env.SENTRY_DSN ||
+  'https://bb454aefce40b7e2d901520cc68bd59f@o4512470583410688.ingest.de.sentry.io/4512470597566544';
+
+if (SENTRY_DSN) {
+  Sentry.init({
+    dsn: SENTRY_DSN,
+    sendDefaultPii: true,
+    environment: process.env.NODE_ENV || 'production',
+    tracesSampleRate: 1.0
+  });
+  console.log('🛡️ Sentry hata izleme sistemi aktif');
+}
 
 const authRoutes = require('./routes/auth');
 const { router: companyRoutes } = require('./routes/companies');
@@ -74,8 +89,15 @@ if (process.env.SERVE_STATIC === 'true' && fs.existsSync(clientDistPath)) {
   });
 }
 
+if (SENTRY_DSN && typeof Sentry.setupExpressErrorHandler === 'function') {
+  Sentry.setupExpressErrorHandler(app);
+}
+
 app.use((err, req, res, next) => {
   console.error('[ServerError]', err);
+  if (SENTRY_DSN) {
+    Sentry.captureException(err);
+  }
   res.status(err.status || 500).json({
     message: err.message || 'Sunucu tarafında beklenmeyen bir hata oluştu.'
   });

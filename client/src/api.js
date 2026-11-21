@@ -1,4 +1,5 @@
 import axios from 'axios';
+import * as Sentry from '@sentry/react';
 
 function resolveBaseUrl() {
   if (typeof window !== 'undefined') {
@@ -22,6 +23,25 @@ api.interceptors.request.use((config) => {
   }
   return config;
 });
+
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const status = error.response?.status;
+    // Report unexpected 5xx server crashes or network failures to Sentry (skip normal 401/403/400 validation responses)
+    if (!status || status >= 500) {
+      Sentry.captureException(error, {
+        extra: {
+          url: error.config?.url,
+          method: error.config?.method,
+          status,
+          responseData: error.response?.data
+        }
+      });
+    }
+    return Promise.reject(error);
+  }
+);
 
 export function saveAuthToken(token) {
   if (token) {

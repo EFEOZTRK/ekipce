@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@sentry/react": "^8.40.0",
     "axios": "^1.7.7",
     "jsqr": "^1.4.0",
     "lucide-react": "^0.454.0",
