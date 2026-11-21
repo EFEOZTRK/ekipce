@@ -1,7 +1,17 @@
 import axios from 'axios';
 
+const rawEnvUrl = import.meta.env.VITE_API_URL
+  ? String(import.meta.env.VITE_API_URL).replace(/\/$/, '')
+  : '';
+
+const baseURL = rawEnvUrl
+  ? rawEnvUrl.endsWith('/api')
+    ? rawEnvUrl
+    : `${rawEnvUrl}/api`
+  : '/api';
+
 const api = axios.create({
-  baseURL: '/api',
+  baseURL,
   withCredentials: true
 });
 
@@ -24,4 +34,3 @@ export function clearAuthToken() {
 }
 
 export default api;
-

@@ -3,6 +3,8 @@ const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
+const path = require('path');
+const fs = require('fs');
 
 const authRoutes = require('./routes/auth');
 const { router: companyRoutes } = require('./routes/companies');
@@ -17,9 +19,23 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5173';
 
+const allowedOrigins = [
+  ...String(CLIENT_URL)
+    .split(',')
+    .map((u) => u.trim().replace(/\/$/, ''))
+    .filter(Boolean),
+  'http://localhost:5173',
+  'http://127.0.0.1:5173'
+];
+
 app.use(
   cors({
-    origin: [CLIENT_URL, 'http://localhost:5173', 'http://127.0.0.1:5173'],
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin.replace(/\/$/, ''))) {
+        return callback(null, true);
+      }
+      return callback(null, true);
+    },
     credentials: true
   })
 );
@@ -43,6 +59,18 @@ app.use('/api/attendance', attendanceRoutes);
 app.use('/api/billing', billingRoutes);
 app.use('/api/shifts', shiftRoutes);
 app.use('/api/announcements', announcementRoutes);
+
+// Optional Full-Stack Single-Server Static Hosting:
+// If SERVE_STATIC=true (or in production when client/dist exists alongside server),
+// serve the React build and rewrite all non-API routes to index.html.
+const clientDistPath = path.join(__dirname, '../client/dist');
+if (process.env.SERVE_STATIC === 'true' && fs.existsSync(clientDistPath)) {
+  app.use(express.static(clientDistPath));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api')) return next();
+    return res.sendFile(path.join(clientDistPath, 'index.html'));
+  });
+}
 
 app.use((err, req, res, next) => {
   console.error('[ServerError]', err);
