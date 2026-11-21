@@ -116,21 +116,20 @@ export default function AuthPage({ onAuthSuccess, redirectAfter, defaultTab = 'A
   return (
     <div className="min-h-screen bg-discord-darkest flex flex-col justify-center items-center px-4 py-10">
       <div className="w-full max-w-md bg-discord-sidebar border border-gray-800 rounded-2xl shadow-2xl overflow-hidden">
-        {/* Header */}
-        <div className="bg-discord-card px-6 py-6 border-b border-gray-800 flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-xl bg-discord-blurple flex items-center justify-center text-white shadow-lg shadow-indigo-500/20">
-            <QrCode className="w-7 h-7" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg font-bold text-white tracking-tight">QR Personel Takip</h1>
-              <span className="text-[11px] font-semibold uppercase px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                Ücretsiz Sürüm
-              </span>
-            </div>
-            <p className="text-xs text-gray-400 mt-0.5">
-              Çoklu Şirket, Canlı QR Yoklama ve İK Yönetim Sistemi
+        {/* Header with ekipçe Brand Banner */}
+        <div className="bg-[#19142a] px-6 py-5 border-b border-gray-800 flex flex-col items-center text-center">
+          <img
+            src="/logoWithName.jpg"
+            alt="ekipçe"
+            className="h-16 object-contain select-none"
+          />
+          <div className="flex items-center gap-2 mt-1">
+            <p className="text-xs text-gray-300">
+              Canlı QR Yoklama, Vardiya ve İK Yönetim Sistemi
             </p>
+            <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+              Ücretsiz
+            </span>
           </div>
         </div>
 

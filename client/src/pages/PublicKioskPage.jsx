@@ -70,14 +70,16 @@ export default function PublicKioskPage() {
       {/* Top Bar */}
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-gray-800 pb-6">
         <div className="flex items-center gap-4">
-          <div className="w-14 h-14 rounded-2xl bg-discord-blurple flex items-center justify-center text-xl font-bold shadow-lg shadow-indigo-500/30">
-            {kioskData.company?.name?.slice(0, 2).toUpperCase() || 'QR'}
-          </div>
+          <img
+            src="/logo.jpg"
+            alt="ekipçe"
+            className="w-14 h-14 rounded-2xl object-cover shadow-lg border border-indigo-500/30 bg-white p-0.5"
+          />
           <div>
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
               <span className="text-xs font-semibold uppercase tracking-widest text-emerald-400">
-                CANLI KİOSKTERMİNALİ
+                EKİPÇE CANLI KİOSK TERMİNALİ
               </span>
             </div>
             <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight mt-0.5">

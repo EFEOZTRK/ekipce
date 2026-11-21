@@ -1,6 +1,14 @@
 const { Resend } = require('resend');
 const nodemailer = require('nodemailer');
 
+/**
+ * Formats visible URLs inside email bodies so users see "https://www.ekipçe.com/..."
+ * instead of ugly Punycode "https://www.xn--ekipe-1ra.com/...".
+ */
+function toHumanReadableUrl(url) {
+  return String(url || '').replace(/xn--ekipe-1ra\.com/gi, 'ekipçe.com');
+}
+
 async function dispatchEmail({ toEmail, subject, html, logContext }) {
   const fromAddress = process.env.EMAIL_FROM || 'QR Personel Takip <onboarding@resend.dev>';
 
@@ -79,7 +87,7 @@ async function sendModeratorVerificationEmail({ toEmail, name, verificationToken
       </div>
       <p style="color: #9ca3af; font-size: 12px; line-height: 1.5;">
         <strong>Not:</strong> Doğrulanmayan hesaplar güvenlik nedeniyle <strong>7 gün</strong> sonunda sistemden otomatik olarak silinir.<br/>
-        Bağlantı: <a href="${actionUrl}" style="color: #818cf8; word-break: break-all;">${actionUrl}</a>
+        Bağlantı: <a href="${actionUrl}" style="color: #818cf8; word-break: break-all;">${toHumanReadableUrl(actionUrl)}</a>
       </p>
     </div>
   `;
@@ -116,7 +124,7 @@ async function sendPasswordResetEmail({ toEmail, name, resetToken, accountType }
       </div>
       <p style="color: #9ca3af; font-size: 12px; line-height: 1.5;">
         Bu bağlantı <strong>1 saat</strong> boyunca geçerlidir. Eğer bu talebi siz yapmadıysanız bu e-postayı dikkate almayabilirsiniz.<br/>
-        Bağlantı: <a href="${actionUrl}" style="color: #818cf8; word-break: break-all;">${actionUrl}</a>
+        Bağlantı: <a href="${actionUrl}" style="color: #818cf8; word-break: break-all;">${toHumanReadableUrl(actionUrl)}</a>
       </p>
     </div>
   `;
@@ -166,7 +174,7 @@ async function sendEmployeeInviteEmail({ toEmail, firstName, lastName, username,
       </div>
       <p style="color: #9ca3af; font-size: 12px; line-height: 1.5;">
         Bu bağlantı güvenliğiniz için <strong>24 saat</strong> boyunca geçerlidir ve yalnızca bir kez kullanılabilir.<br/>
-        Bağlantı: <a href="${actionUrl}" style="color: #818cf8; word-break: break-all;">${actionUrl}</a>
+        Bağlantı: <a href="${actionUrl}" style="color: #818cf8; word-break: break-all;">${toHumanReadableUrl(actionUrl)}</a>
       </p>
     </div>
   `;

@@ -194,13 +194,14 @@ export default function EmployeePortalPage({ session, onLogout }) {
   return (
     <div className="min-h-screen bg-discord-darkest text-gray-100 pb-12">
       {/* Mobile Header */}
-      <header className="bg-discord-sidebar border-b border-gray-800 px-4 py-4 sticky top-0 z-20">
+      <header className="bg-discord-sidebar border-b border-gray-800 px-4 py-3.5 sticky top-0 z-20">
         <div className="max-w-lg mx-auto flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-discord-blurple flex items-center justify-center font-bold text-white">
-              {employee?.firstName?.[0]}
-              {employee?.lastName?.[0]}
-            </div>
+            <img
+              src="/logo.jpg"
+              alt="ekipçe"
+              className="w-10 h-10 rounded-xl object-cover bg-white p-0.5 border border-indigo-500/30 shrink-0"
+            />
             <div>
               <h1 className="text-sm font-bold text-white">
                 {employee?.firstName} {employee?.lastName}

@@ -33,4 +33,13 @@ export function clearAuthToken() {
   localStorage.removeItem('qr_auth_token');
 }
 
+/**
+ * Converts Punycode IDN origin (https://www.xn--ekipe-1ra.com) to human-readable
+ * Turkish domain (https://www.ekipçe.com) for user-facing display & copy links.
+ */
+export function getDisplayOrigin() {
+  if (typeof window === 'undefined') return 'https://www.ekipçe.com';
+  return window.location.origin.replace(/xn--ekipe-1ra\.com/gi, 'ekipçe.com');
+}
+
 export default api;

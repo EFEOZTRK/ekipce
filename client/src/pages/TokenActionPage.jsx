@@ -92,7 +92,11 @@ export default function TokenActionPage({ mode, onAuthSuccess }) {
 
   return (
     <div className="min-h-screen bg-discord-darkest flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-discord-sidebar border border-gray-800 rounded-2xl p-6 shadow-2xl">
+      <div className="w-full max-w-md bg-discord-sidebar border border-gray-800 rounded-2xl overflow-hidden shadow-2xl">
+        <div className="bg-[#19142a] py-4 px-6 border-b border-gray-800 flex justify-center">
+          <img src="/logoWithName.jpg" alt="ekipçe" className="h-12 object-contain" />
+        </div>
+        <div className="p-6">
         {status === 'LOADING' && (
           <div className="py-10 text-center space-y-3">
             <div className="w-10 h-10 border-4 border-discord-blurple border-t-transparent rounded-full animate-spin mx-auto" />
@@ -200,6 +204,7 @@ export default function TokenActionPage({ mode, onAuthSuccess }) {
             </button>
           </form>
         )}
+        </div>
       </div>
     </div>
   );

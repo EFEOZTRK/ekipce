@@ -34,7 +34,7 @@ import {
   Megaphone,
   Menu
 } from 'lucide-react';
-import api from '../api';
+import api, { getDisplayOrigin } from '../api';
 import WeeklyShiftTableView from '../components/WeeklyShiftTableView';
 import AnnouncementsView from '../components/AnnouncementsView';
 
@@ -809,8 +809,16 @@ export default function ModeratorDashboard({ session, onLogout }) {
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        {/* 1. Leftmost Discord Server Rail (Multi-Company Switcher) */}
+        {/* 1. Leftmost Discord Server Rail (ekipçe Brand Logo + Multi-Company Switcher) */}
         <aside className="w-[68px] sm:w-[72px] bg-discord-rail flex flex-col items-center py-4 gap-3 border-r border-gray-800/80 shrink-0">
+          <div
+            title="ekipçe — Personel & Vardiya Yönetimi"
+            className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl overflow-hidden bg-white p-0.5 shadow-md border border-indigo-500/30 shrink-0"
+          >
+            <img src="/logo.jpg" alt="ekipçe" className="w-full h-full object-contain rounded-xl" />
+          </div>
+          <div className="w-8 h-[2px] bg-gray-800 rounded-full" />
+
           {companies.map((comp) => {
             const isSelected = selectedCompany?._id === comp._id;
             const initials = comp.name
@@ -2494,14 +2502,14 @@ export default function ModeratorDashboard({ session, onLogout }) {
                         <input
                           type="text"
                           readOnly
-                          value={`${window.location.origin}/kiosk/${selectedCompany.kioskToken}`}
+                          value={`${getDisplayOrigin()}/kiosk/${selectedCompany.kioskToken}`}
                           className="w-full bg-discord-darkest border border-gray-700 rounded-xl px-3 py-2 text-xs font-mono text-gray-300"
                         />
                         <button
                           type="button"
                           onClick={() => {
                             navigator.clipboard.writeText(
-                              `${window.location.origin}/kiosk/${selectedCompany.kioskToken}`
+                              `${getDisplayOrigin()}/kiosk/${selectedCompany.kioskToken}`
                             );
                             showNotice('Kiosk bağlantısı panoya kopyalandı!');
                           }}
