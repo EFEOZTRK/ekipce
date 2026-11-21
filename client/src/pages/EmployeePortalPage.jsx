@@ -611,6 +611,19 @@ export default function EmployeePortalPage({ session, onLogout }) {
             </div>
           )}
         </div>
+
+        {/* Subtle UxonIs Footer Credit */}
+        <div className="pt-2 text-center text-xs text-gray-500">
+          ekipçe • Made by{' '}
+          <a
+            href="https://company.uxonis.co/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-gray-300 hover:text-white font-semibold no-underline transition-colors"
+          >
+            Uxonis
+          </a>
+        </div>
       </main>
 
       {/* MODAL: Employee Self-Service Vacation Request */}

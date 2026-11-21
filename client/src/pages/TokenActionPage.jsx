@@ -91,10 +91,10 @@ export default function TokenActionPage({ mode, onAuthSuccess }) {
   };
 
   return (
-    <div className="min-h-screen bg-discord-darkest flex items-center justify-center p-4">
+    <div className="min-h-screen bg-discord-darkest flex flex-col items-center justify-center p-4">
       <div className="w-full max-w-md bg-discord-sidebar border border-gray-800 rounded-2xl overflow-hidden shadow-2xl">
-        <div className="bg-[#19142a] py-4 px-6 border-b border-gray-800 flex justify-center">
-          <img src="/logoWithName.jpg" alt="ekipçe" className="h-12 object-contain" />
+        <div className="bg-[#19142a] py-6 px-6 border-b border-gray-800 flex justify-center">
+          <img src="/logoWithName.jpg" alt="ekipçe" className="h-20 object-contain" />
         </div>
         <div className="p-6">
         {status === 'LOADING' && (
@@ -205,6 +205,18 @@ export default function TokenActionPage({ mode, onAuthSuccess }) {
           </form>
         )}
         </div>
+      </div>
+
+      <div className="mt-5 text-center text-xs text-gray-500">
+        Made by{' '}
+        <a
+          href="https://company.uxonis.co/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-gray-300 hover:text-white font-semibold no-underline transition-colors"
+        >
+          Uxonis
+        </a>
       </div>
     </div>
   );

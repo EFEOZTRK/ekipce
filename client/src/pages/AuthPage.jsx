@@ -116,14 +116,14 @@ export default function AuthPage({ onAuthSuccess, redirectAfter, defaultTab = 'A
   return (
     <div className="min-h-screen bg-discord-darkest flex flex-col justify-center items-center px-4 py-10">
       <div className="w-full max-w-md bg-discord-sidebar border border-gray-800 rounded-2xl shadow-2xl overflow-hidden">
-        {/* Header with ekipçe Brand Banner */}
-        <div className="bg-[#19142a] px-6 py-5 border-b border-gray-800 flex flex-col items-center text-center">
+        {/* Header with Larger ekipçe Brand Banner */}
+        <div className="bg-[#19142a] px-6 py-7 border-b border-gray-800 flex flex-col items-center text-center">
           <img
             src="/logoWithName.jpg"
             alt="ekipçe"
-            className="h-16 object-contain select-none"
+            className="h-24 sm:h-28 w-auto object-contain select-none"
           />
-          <div className="flex items-center gap-2 mt-1">
+          <div className="flex items-center gap-2 mt-2">
             <p className="text-xs text-gray-300">
               Canlı QR Yoklama, Vardiya ve İK Yönetim Sistemi
             </p>
@@ -419,6 +419,19 @@ export default function AuthPage({ onAuthSuccess, redirectAfter, defaultTab = 'A
             </form>
           )}
         </div>
+      </div>
+
+      {/* Subtle UxonIs Footer Credit */}
+      <div className="mt-5 text-center text-xs text-gray-500">
+        Made by{' '}
+        <a
+          href="https://company.uxonis.co/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-gray-300 hover:text-white font-semibold no-underline transition-colors"
+        >
+          Uxonis
+        </a>
       </div>
     </div>
   );

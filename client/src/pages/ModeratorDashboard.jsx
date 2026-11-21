@@ -921,24 +921,40 @@ export default function ModeratorDashboard({ session, onLogout }) {
             </nav>
           </div>
 
-          {/* Moderator Profile Footer */}
-          <div className="p-3 bg-discord-card border-t border-gray-800 flex items-center justify-between">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-full bg-discord-blurple flex items-center justify-center text-xs font-bold text-white shrink-0">
-                {session?.user?.name?.[0]?.toUpperCase() || 'Y'}
+          {/* Moderator Profile & UxonIs Footer */}
+          <div className="bg-discord-card border-t border-gray-800">
+            <div className="p-3 flex items-center justify-between">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-full bg-discord-blurple flex items-center justify-center text-xs font-bold text-white shrink-0">
+                  {session?.user?.name?.[0]?.toUpperCase() || 'Y'}
+                </div>
+                <div className="truncate">
+                  <div className="text-xs font-bold text-white truncate">{session?.user?.name}</div>
+                  <div className="text-[10px] text-gray-400 truncate">Yönetici Hesabı</div>
+                </div>
               </div>
-              <div className="truncate">
-                <div className="text-xs font-bold text-white truncate">{session?.user?.name}</div>
-                <div className="text-[10px] text-gray-400 truncate">Yönetici Hesabı</div>
-              </div>
+              <button
+                onClick={onLogout}
+                title="Çıkış Yap"
+                className="p-2 rounded-lg text-gray-400 hover:text-red-400 hover:bg-gray-800 transition"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
             </div>
-            <button
-              onClick={onLogout}
-              title="Çıkış Yap"
-              className="p-2 rounded-lg text-gray-400 hover:text-red-400 hover:bg-gray-800 transition"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
+            <div className="px-3 pb-2.5 pt-1 border-t border-gray-800/60 flex items-center justify-between text-[11px] text-gray-500">
+              <span>ekipçe</span>
+              <span>
+                Made by{' '}
+                <a
+                  href="https://company.uxonis.co/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-gray-300 hover:text-white font-semibold no-underline transition-colors"
+                >
+                  Uxonis
+                </a>
+              </span>
+            </div>
           </div>
         </aside>
       </div>

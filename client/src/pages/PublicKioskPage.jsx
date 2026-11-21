@@ -222,8 +222,20 @@ export default function PublicKioskPage() {
         </div>
       </main>
 
-      <footer className="text-center text-xs text-gray-500 border-t border-gray-800 pt-4">
-        QR Personel Takip Güvenli Kiosk Modu • Her {rotationTotal} saniyede bir kriptografik imza yenilenir
+      <footer className="text-center text-xs text-gray-500 border-t border-gray-800 pt-4 flex flex-wrap items-center justify-center gap-2">
+        <span>ekipçe Güvenli Kiosk Modu • Her {rotationTotal} saniyede bir kriptografik imza yenilenir</span>
+        <span>•</span>
+        <span>
+          Made by{' '}
+          <a
+            href="https://company.uxonis.co/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-gray-300 hover:text-white font-semibold no-underline transition-colors"
+          >
+            Uxonis
+          </a>
+        </span>
       </footer>
     </div>
   );

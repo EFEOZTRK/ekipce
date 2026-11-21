@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /panel
+Disallow: /m
+Disallow: /scan
+
+Sitemap: https://www.xn--ekipe-1ra.com/sitemap.xml
