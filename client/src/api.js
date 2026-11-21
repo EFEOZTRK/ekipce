@@ -1,19 +1,17 @@
 import axios from 'axios';
 
-const rawEnvUrl = import.meta.env.VITE_API_URL
-  ? String(import.meta.env.VITE_API_URL).replace(/\/$/, '')
-  : import.meta.env.PROD
-  ? 'https://api.xn--ekipe-1ra.com/api'
-  : '';
-
-const baseURL = rawEnvUrl
-  ? rawEnvUrl.endsWith('/api')
-    ? rawEnvUrl
-    : `${rawEnvUrl}/api`
-  : '/api';
+function resolveBaseUrl() {
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host === 'localhost' || host === '127.0.0.1') {
+      return '/api';
+    }
+  }
+  return 'https://api.xn--ekipe-1ra.com/api';
+}
 
 const api = axios.create({
-  baseURL,
+  baseURL: resolveBaseUrl(),
   withCredentials: true
 });
 
