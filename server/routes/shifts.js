@@ -1,9 +1,16 @@
 const express = require('express');
 const ShiftAssignment = require('../models/ShiftAssignment');
 const Employee = require('../models/Employee');
+const Vacation = require('../models/Vacation');
 const { requireAuth, requireModerator, verifyCompanyOwnership } = require('../middleware/auth');
 
 const router = express.Router();
+
+function isDateWithinVacation(dateKey, vac) {
+  const dayStart = new Date(`${dateKey}T00:00:00`);
+  const dayEnd = new Date(`${dateKey}T23:59:59.999`);
+  return new Date(vac.startDate) <= dayEnd && new Date(vac.endDate) >= dayStart;
+}
 
 // GET /api/shifts?companyId=...&employeeId=...&startDate=YYYY-MM-DD&endDate=YYYY-MM-DD
 router.get('/', requireAuth, requireModerator, async (req, res) => {
@@ -20,69 +27,129 @@ router.get('/', requireAuth, requireModerator, async (req, res) => {
       filter.dateKey = { $gte: String(startDate), $lte: String(endDate) };
     }
 
-    const shifts = await ShiftAssignment.find(filter).sort({ dateKey: 1 });
-    return res.json({ shifts });
+    const vacFilter = {
+      companyId: company._id,
+      status: 'APPROVED'
+    };
+    if (employeeId) vacFilter.employeeId = employeeId;
+    if (startDate && endDate) {
+      vacFilter.startDate = { $lte: new Date(`${endDate}T23:59:59.999`) };
+      vacFilter.endDate = { $gte: new Date(`${startDate}T00:00:00`) };
+    }
+
+    const [shifts, approvedVacations] = await Promise.all([
+      ShiftAssignment.find(filter).sort({ dateKey: 1 }),
+      Vacation.find(vacFilter)
+    ]);
+
+    return res.json({ shifts, approvedVacations });
   } catch (err) {
     console.error('[Shifts:List]', err);
     return res.status(500).json({ message: 'Vardiya planı alınırken hata oluştu.' });
   }
 });
 
-// POST /api/shifts/bulk — Assign or update multiple shift days for an employee
+// POST /api/shifts/bulk — Assign or update shift cells (supports single employee OR whole-team matrix)
 router.post('/bulk', requireAuth, requireModerator, async (req, res) => {
   try {
     const { companyId, employeeId, entries } = req.body;
-    // entries: [{ dateKey: 'YYYY-MM-DD', isOffDay: false, startTime: '09:00', endTime: '17:00', label: 'Sabah' }]
+    // entries: [{ employeeId?, dateKey: 'YYYY-MM-DD', isOffDay: false, startTime: '09:00', endTime: '17:00', label: 'Sabah' }]
     const company = await verifyCompanyOwnership(req.auth.id, companyId);
     if (!company) {
       return res.status(404).json({ message: 'Şirket bulunamadı.' });
-    }
-
-    const employee = await Employee.findOne({ _id: employeeId, companyId: company._id });
-    if (!employee) {
-      return res.status(404).json({ message: 'Personel bulunamadı.' });
     }
 
     if (!Array.isArray(entries) || !entries.length) {
       return res.status(400).json({ message: 'Güncellenecek vardiya günleri bulunamadı.' });
     }
 
-    const ops = entries.map((item) => ({
-      updateOne: {
-        filter: { employeeId: employee._id, dateKey: item.dateKey },
-        update: {
-          $set: {
-            companyId: company._id,
-            employeeId: employee._id,
-            dateKey: item.dateKey,
-            isOffDay: Boolean(item.isOffDay),
-            startTime: item.startTime || '09:00',
-            endTime: item.endTime || '18:00',
-            label: item.label || (item.isOffDay ? 'İzin / OFF' : 'Vardiya'),
-            updatedAt: new Date()
-          }
-        },
-        upsert: true
-      }
-    }));
+    const normalizedEntries = entries
+      .map((item) => ({
+        ...item,
+        empId: item.employeeId || employeeId
+      }))
+      .filter((item) => item.empId && item.dateKey);
 
-    await ShiftAssignment.bulkWrite(ops);
-
-    // Ensure the employee's scheduleType is persisted as DYNAMIC in MongoDB
-    if (employee.scheduleType !== 'DYNAMIC') {
-      employee.scheduleType = 'DYNAMIC';
-      await employee.save();
+    if (!normalizedEntries.length) {
+      return res.status(400).json({ message: 'Geçerli personel veya tarih bilgisi bulunamadı.' });
     }
 
-    const dateKeys = entries.map((e) => e.dateKey);
+    const empIds = [...new Set(normalizedEntries.map((e) => String(e.empId)))];
+    const dateKeys = [...new Set(normalizedEntries.map((e) => String(e.dateKey)))].sort();
+
+    const minDate = new Date(`${dateKeys[0]}T00:00:00`);
+    const maxDate = new Date(`${dateKeys[dateKeys.length - 1]}T23:59:59.999`);
+
+    // Fetch approved vacations in this window so we never overwrite an approved leave day with a work shift
+    const approvedVacations = await Vacation.find({
+      companyId: company._id,
+      employeeId: { $in: empIds },
+      status: 'APPROVED',
+      startDate: { $lte: maxDate },
+      endDate: { $gte: minDate }
+    });
+
+    const ops = [];
+    const touchedEmpIds = new Set();
+    let skippedBecauseOnVacation = 0;
+
+    for (const item of normalizedEntries) {
+      const empIdStr = String(item.empId);
+      const hasApprovedLeave = approvedVacations.some(
+        (v) => v.employeeId.toString() === empIdStr && isDateWithinVacation(item.dateKey, v)
+      );
+
+      // If the employee is on approved leave on this date, block assigning a working shift
+      if (hasApprovedLeave && !item.isOffDay) {
+        skippedBecauseOnVacation++;
+        continue;
+      }
+
+      touchedEmpIds.add(empIdStr);
+      ops.push({
+        updateOne: {
+          filter: { employeeId: empIdStr, dateKey: item.dateKey },
+          update: {
+            $set: {
+              companyId: company._id,
+              employeeId: empIdStr,
+              dateKey: item.dateKey,
+              isOffDay: Boolean(item.isOffDay),
+              startTime: item.startTime || '09:00',
+              endTime: item.endTime || '18:00',
+              label: item.label || (item.isOffDay ? 'İzin / OFF' : 'Vardiya'),
+              updatedAt: new Date()
+            }
+          },
+          upsert: true
+        }
+      });
+    }
+
+    if (ops.length) {
+      await ShiftAssignment.bulkWrite(ops);
+    }
+
+    if (touchedEmpIds.size) {
+      await Employee.updateMany(
+        { _id: { $in: [...touchedEmpIds] }, companyId: company._id },
+        { $set: { scheduleType: 'DYNAMIC' } }
+      );
+    }
+
     const updatedShifts = await ShiftAssignment.find({
-      employeeId: employee._id,
+      companyId: company._id,
+      employeeId: { $in: empIds },
       dateKey: { $in: dateKeys }
     });
 
     return res.json({
-      message: 'Vardiya çizelgesi kaydedildi.',
-      shifts: updatedShifts
+      message:
+        skippedBecauseOnVacation > 0
+          ? `Vardiya tablosu kaydedildi (${skippedBecauseOnVacation} izinli gün korundu).`
+          : 'Haftalık vardiya tablosu başarıyla kaydedildi.',
+      shifts: updatedShifts,
+      skippedBecauseOnVacation
     });
   } catch (err) {
     console.error('[Shifts:Bulk]', err);
@@ -90,18 +157,13 @@ router.post('/bulk', requireAuth, requireModerator, async (req, res) => {
   }
 });
 
-// POST /api/shifts/copy-week — Copy previous 7 days of shifts into target week start (YYYY-MM-DD)
+// POST /api/shifts/copy-week — Copy previous 7 days of shifts into target week (supports single employee OR whole company)
 router.post('/copy-week', requireAuth, requireModerator, async (req, res) => {
   try {
     const { companyId, employeeId, targetMondayKey } = req.body;
     const company = await verifyCompanyOwnership(req.auth.id, companyId);
     if (!company) {
       return res.status(404).json({ message: 'Şirket bulunamadı.' });
-    }
-
-    const employee = await Employee.findOne({ _id: employeeId, companyId: company._id });
-    if (!employee) {
-      return res.status(404).json({ message: 'Personel bulunamadı.' });
     }
 
     const targetStart = new Date(`${targetMondayKey}T00:00:00`);
@@ -111,17 +173,36 @@ router.post('/copy-week', requireAuth, requireModerator, async (req, res) => {
     for (let i = 0; i < 7; i++) {
       const prevD = new Date(targetStart);
       prevD.setDate(prevD.getDate() - 7 + i);
-      prevWeekKeys.push(prevD.toISOString().slice(0, 10));
+      const py = prevD.getFullYear();
+      const pm = String(prevD.getMonth() + 1).padStart(2, '0');
+      const pd = String(prevD.getDate()).padStart(2, '0');
+      prevWeekKeys.push(`${py}-${pm}-${pd}`);
 
       const targD = new Date(targetStart);
       targD.setDate(targD.getDate() + i);
-      targetWeekKeys.push(targD.toISOString().slice(0, 10));
+      const ty = targD.getFullYear();
+      const tm = String(targD.getMonth() + 1).padStart(2, '0');
+      const td = String(targD.getDate()).padStart(2, '0');
+      targetWeekKeys.push(`${ty}-${tm}-${td}`);
     }
 
-    const prevShifts = await ShiftAssignment.find({
-      employeeId: employee._id,
+    const queryFilter = {
+      companyId: company._id,
       dateKey: { $in: prevWeekKeys }
-    });
+    };
+    if (employeeId) {
+      queryFilter.employeeId = employeeId;
+    }
+
+    const [prevShifts, approvedVacations] = await Promise.all([
+      ShiftAssignment.find(queryFilter),
+      Vacation.find({
+        companyId: company._id,
+        status: 'APPROVED',
+        startDate: { $lte: new Date(`${targetWeekKeys[6]}T23:59:59.999`) },
+        endDate: { $gte: new Date(`${targetWeekKeys[0]}T00:00:00`) }
+      })
+    ]);
 
     if (!prevShifts.length) {
       return res.status(400).json({
@@ -129,49 +210,65 @@ router.post('/copy-week', requireAuth, requireModerator, async (req, res) => {
       });
     }
 
-    const prevMap = new Map(prevShifts.map((s) => [s.dateKey, s]));
+    const dayIndexByPrevKey = new Map(prevWeekKeys.map((k, idx) => [k, idx]));
     const ops = [];
+    const touchedEmpIds = new Set();
 
-    for (let i = 0; i < 7; i++) {
-      const source = prevMap.get(prevWeekKeys[i]);
-      if (source) {
-        ops.push({
-          updateOne: {
-            filter: { employeeId: employee._id, dateKey: targetWeekKeys[i] },
-            update: {
-              $set: {
-                companyId: company._id,
-                employeeId: employee._id,
-                dateKey: targetWeekKeys[i],
-                isOffDay: source.isOffDay,
-                startTime: source.startTime,
-                endTime: source.endTime,
-                label: source.label,
-                updatedAt: new Date()
-              }
-            },
-            upsert: true
-          }
-        });
+    for (const source of prevShifts) {
+      const idx = dayIndexByPrevKey.get(source.dateKey);
+      if (idx === undefined) continue;
+      const targetDateKey = targetWeekKeys[idx];
+      const empIdStr = source.employeeId.toString();
+
+      const hasApprovedLeave = approvedVacations.some(
+        (v) => v.employeeId.toString() === empIdStr && isDateWithinVacation(targetDateKey, v)
+      );
+      if (hasApprovedLeave && !source.isOffDay) {
+        continue;
       }
+
+      touchedEmpIds.add(empIdStr);
+      ops.push({
+        updateOne: {
+          filter: { employeeId: source.employeeId, dateKey: targetDateKey },
+          update: {
+            $set: {
+              companyId: company._id,
+              employeeId: source.employeeId,
+              dateKey: targetDateKey,
+              isOffDay: source.isOffDay,
+              startTime: source.startTime,
+              endTime: source.endTime,
+              label: source.label,
+              updatedAt: new Date()
+            }
+          },
+          upsert: true
+        }
+      });
     }
 
     if (ops.length) {
       await ShiftAssignment.bulkWrite(ops);
     }
 
-    if (employee.scheduleType !== 'DYNAMIC') {
-      employee.scheduleType = 'DYNAMIC';
-      await employee.save();
+    if (touchedEmpIds.size) {
+      await Employee.updateMany(
+        { _id: { $in: [...touchedEmpIds] }, companyId: company._id },
+        { $set: { scheduleType: 'DYNAMIC' } }
+      );
     }
 
     const newWeekShifts = await ShiftAssignment.find({
-      employeeId: employee._id,
+      companyId: company._id,
+      ...(employeeId ? { employeeId } : {}),
       dateKey: { $in: targetWeekKeys }
     });
 
     return res.json({
-      message: 'Geçen haftanın vardiyaları bu haftaya kopyalandı.',
+      message: employeeId
+        ? 'Personelin geçen hafta vardiyası bu haftaya kopyalandı.'
+        : 'Tüm ekibin geçen hafta vardiya tablosu bu haftaya kopyalandı.',
       shifts: newWeekShifts
     });
   } catch (err) {
@@ -181,4 +278,3 @@ router.post('/copy-week', requireAuth, requireModerator, async (req, res) => {
 });
 
 module.exports = router;
-

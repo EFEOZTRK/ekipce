@@ -1,9 +1,38 @@
 const express = require('express');
 const Vacation = require('../models/Vacation');
 const Employee = require('../models/Employee');
+const ShiftAssignment = require('../models/ShiftAssignment');
 const { requireAuth, requireModerator, requireEmployee, verifyCompanyOwnership } = require('../middleware/auth');
 
 const router = express.Router();
+
+/**
+ * When a vacation is APPROVED, automatically mark any existing ShiftAssignment rows
+ * in that date range as isOffDay: true so a previously assigned shift doesn't conflict.
+ */
+async function markShiftsAsOffForApprovedVacation(vacation) {
+  const start = new Date(vacation.startDate);
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(vacation.endDate);
+  end.setHours(0, 0, 0, 0);
+
+  const dateKeys = [];
+  const cur = new Date(start);
+  while (cur <= end && dateKeys.length <= 60) {
+    const y = cur.getFullYear();
+    const m = String(cur.getMonth() + 1).padStart(2, '0');
+    const d = String(cur.getDate()).padStart(2, '0');
+    dateKeys.push(`${y}-${m}-${d}`);
+    cur.setDate(cur.getDate() + 1);
+  }
+
+  if (dateKeys.length) {
+    await ShiftAssignment.updateMany(
+      { employeeId: vacation.employeeId, dateKey: { $in: dateKeys } },
+      { $set: { isOffDay: true, label: `İzinli (${vacation.type})`, updatedAt: new Date() } }
+    );
+  }
+}
 
 function computeLeaveDays({ durationType, startDate, endDate, daysCount, hoursCount }) {
   let calculatedDays = Number(daysCount);
@@ -159,6 +188,8 @@ router.post('/', requireAuth, requireModerator, async (req, res) => {
       await employee.save();
     }
 
+    await markShiftsAsOffForApprovedVacation(vacation);
+
     return res.status(201).json({
       message: 'İzin kaydı başarıyla tanımlandı.',
       vacation,
@@ -207,6 +238,10 @@ router.patch('/:id/status', requireAuth, requireModerator, async (req, res) => {
     vacation.moderatorNote = moderatorNote || '';
     vacation.decidedAt = new Date();
     await vacation.save();
+
+    if (status === 'APPROVED') {
+      await markShiftsAsOffForApprovedVacation(vacation);
+    }
 
     return res.json({
       message: status === 'APPROVED' ? 'İzin talebi onaylandı.' : 'İzin talebi reddedildi.',

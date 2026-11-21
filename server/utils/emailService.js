@@ -179,8 +179,45 @@ async function sendEmployeeInviteEmail({ toEmail, firstName, lastName, username,
   });
 }
 
+/**
+ * 4. Company Announcement / Urgent Broadcast Email to Selected Employees
+ */
+async function sendAnnouncementEmail({ toEmail, employeeName, companyName, title, content, priority }) {
+  const clientUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
+  const portalUrl = `${clientUrl}/m`;
+  const isUrgent = priority === 'URGENT';
+  const badgeColor = isUrgent ? '#ef4444' : '#5865F2';
+  const badgeLabel = isUrgent ? 'ACİL / ÖNEMLİ DUYURU' : 'ŞİRKET DUYURUSU';
+  const subject = `${isUrgent ? '[ACİL] ' : ''}${companyName} Duyuru: ${title}`;
+
+  const html = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: #111827; color: #f9fafb; padding: 32px; border-radius: 12px; max-width: 540px; margin: 0 auto;">
+      <div style="border-bottom: 1px solid #374151; padding-bottom: 16px; margin-bottom: 20px;">
+        <span style="background-color: ${badgeColor}; color: #ffffff; padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700;">${badgeLabel}</span>
+        <h2 style="margin: 12px 0 0; color: #ffffff; font-size: 20px;">${title}</h2>
+        <div style="font-size: 12px; color: #9ca3af; margin-top: 4px;">${companyName} Yönetimi</div>
+      </div>
+      <p style="color: #d1d5db; font-size: 14px; margin-bottom: 12px;">Merhaba <strong>${employeeName}</strong>,</p>
+      <div style="background-color: #1f2937; border-left: 4px solid ${badgeColor}; border-radius: 8px; padding: 16px; margin: 16px 0; color: #f3f4f6; font-size: 15px; line-height: 1.6; white-space: pre-line;">${content}</div>
+      <div style="text-align: center; margin: 24px 0 12px;">
+        <a href="${portalUrl}" style="background-color: #5865F2; color: #ffffff; text-decoration: none; padding: 10px 22px; border-radius: 8px; font-weight: 600; font-size: 14px; display: inline-block;">
+          Personel Portalında Görüntüle
+        </a>
+      </div>
+    </div>
+  `;
+
+  return dispatchEmail({
+    toEmail,
+    subject,
+    html,
+    logContext: { type: 'COMPANY_ANNOUNCEMENT', actionUrl: portalUrl }
+  });
+}
+
 module.exports = {
   sendModeratorVerificationEmail,
   sendPasswordResetEmail,
-  sendEmployeeInviteEmail
+  sendEmployeeInviteEmail,
+  sendAnnouncementEmail
 };

@@ -29,13 +29,20 @@ import {
   Bell,
   ChevronLeft,
   ChevronRight,
-  Check
+  Check,
+  Calendar,
+  Megaphone,
+  Menu
 } from 'lucide-react';
 import api from '../api';
+import WeeklyShiftTableView from '../components/WeeklyShiftTableView';
+import AnnouncementsView from '../components/AnnouncementsView';
 
 const NAV_ITEMS = [
   { id: 'LIVE_REPORT', label: 'Aktif Rapor', icon: Activity },
   { id: 'EMPLOYEES', label: 'Personel Yönetimi', icon: Users },
+  { id: 'WEEKLY_SHIFTS', label: 'Haftalık Mesai', icon: Calendar },
+  { id: 'ANNOUNCEMENTS', label: 'Duyurular', icon: Megaphone },
   { id: 'MONTHLY', label: 'Aylık Özet', icon: CalendarRange },
   { id: 'KIOSK', label: 'Kiosk Modu', icon: QrCode },
   { id: 'SETTINGS', label: 'Ayarlar', icon: Settings }
@@ -88,6 +95,7 @@ export default function ModeratorDashboard({ session, onLogout }) {
   const [companies, setCompanies] = useState([]);
   const [selectedCompany, setSelectedCompany] = useState(null);
   const [activeNav, setActiveNav] = useState('LIVE_REPORT');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toast, setToast] = useState(null);
 
   // Add Company Modal
@@ -282,7 +290,7 @@ export default function ModeratorDashboard({ session, onLogout }) {
   useEffect(() => {
     if (!selectedCompany) return;
     if (activeNav === 'LIVE_REPORT') fetchLiveReport();
-    if (activeNav === 'EMPLOYEES') fetchEmployees();
+    if (activeNav === 'EMPLOYEES' || activeNav === 'WEEKLY_SHIFTS' || activeNav === 'ANNOUNCEMENTS') fetchEmployees();
     if (activeNav === 'MONTHLY') fetchMonthlySummary();
     if (activeNav === 'KIOSK') fetchKioskPreview();
     if (activeNav === 'SETTINGS') fetchBilling();
@@ -650,28 +658,28 @@ export default function ModeratorDashboard({ session, onLogout }) {
   const renderStatusBadge = (emp) => {
     if (emp.computedStatus === 'ARCHIVED') {
       return (
-        <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-gray-700 text-gray-300">
+        <span className="whitespace-nowrap shrink-0 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-gray-700 text-gray-300">
           Arşivlendi
         </span>
       );
     }
     if (emp.computedStatus === 'INVITE_EXPIRED') {
       return (
-        <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-red-500/15 text-red-400 border border-red-500/30">
-          <AlertTriangle className="w-3 h-3" />
+        <span className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-red-500/15 text-red-400 border border-red-500/30">
+          <AlertTriangle className="w-3 h-3 shrink-0" />
           Davet Süresi Doldu
         </span>
       );
     }
     if (emp.computedStatus === 'PENDING_INVITE') {
       return (
-        <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
-          Davet Bekliyor (24s)
+        <span className="whitespace-nowrap shrink-0 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+          Davet Bekliyor
         </span>
       );
     }
     return (
-      <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+      <span className="whitespace-nowrap shrink-0 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
         Aktif
       </span>
     );
@@ -703,146 +711,238 @@ export default function ModeratorDashboard({ session, onLogout }) {
   const plannedTotalHours =
     Math.round(currentWeekDays.reduce((acc, d) => acc + d.hours, 0) * 10) / 10;
 
+  const totalAlertBadges = (empCounts.expiredInvites || 0) + (empCounts.pendingVacations || 0);
+  const activeNavLabel = NAV_ITEMS.find((n) => n.id === activeNav)?.label || 'Panel';
+
   return (
-    <div className="min-h-screen bg-discord-main text-gray-100 flex overflow-hidden">
+    <div className="min-h-screen bg-discord-main text-gray-100 flex flex-col lg:flex-row overflow-x-hidden">
       {/* Toast Notification */}
       {toast && (
         <div
-          className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-2xl border text-xs font-semibold flex items-center gap-2.5 ${
+          className={`fixed bottom-20 lg:bottom-5 right-4 left-4 sm:left-auto sm:right-5 z-50 px-4 py-3 rounded-xl shadow-2xl border text-xs font-semibold flex items-center gap-2.5 ${
             toast.type === 'error'
-              ? 'bg-red-950/90 border-red-500/40 text-red-200'
-              : 'bg-emerald-950/90 border-emerald-500/40 text-emerald-200'
+              ? 'bg-red-950/95 border-red-500/40 text-red-200'
+              : 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200'
           }`}
         >
           {toast.type === 'error' ? (
-            <AlertTriangle className="w-4 h-4 text-red-400" />
+            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
           ) : (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           )}
           <span>{toast.msg}</span>
         </div>
       )}
 
-      {/* 1. Leftmost Discord Server Rail (Multi-Company Switcher) */}
-      <aside className="w-[72px] bg-discord-rail flex flex-col items-center py-4 gap-3 border-r border-gray-800/80 shrink-0">
-        {companies.map((comp) => {
-          const isSelected = selectedCompany?._id === comp._id;
-          const initials = comp.name
-            .split(' ')
-            .map((w) => w[0])
-            .join('')
-            .slice(0, 2)
-            .toUpperCase();
-          return (
-            <button
-              key={comp._id}
-              onClick={() => {
-                setSelectedCompany(comp);
-                setSelectedEmployee(null);
-              }}
-              title={comp.name}
-              className={`relative group w-12 h-12 flex items-center justify-center font-bold text-sm transition-all ${
-                isSelected
-                  ? 'rounded-2xl bg-discord-blurple text-white shadow-lg shadow-indigo-500/30'
-                  : 'rounded-3xl bg-discord-main text-gray-300 hover:rounded-2xl hover:bg-discord-blurple hover:text-white'
-              }`}
-            >
-              {isSelected && (
-                <span className="absolute -left-3 w-1.5 h-8 bg-white rounded-r-full" />
-              )}
-              {initials}
-            </button>
-          );
-        })}
-
-        <button
-          onClick={() => setShowAddCompany(true)}
-          title="Yeni Şirket Ekle"
-          className="w-12 h-12 rounded-3xl hover:rounded-2xl bg-discord-main hover:bg-emerald-600 text-emerald-400 hover:text-white flex items-center justify-center transition-all"
-        >
-          <Plus className="w-6 h-6" />
-        </button>
-      </aside>
-
-      {/* 2. Secondary Vertical Navigation Bar */}
-      <aside className="w-60 bg-discord-sidebar flex flex-col justify-between border-r border-gray-800/80 shrink-0">
-        <div>
-          {/* Company Header */}
-          <div className="h-14 px-4 border-b border-gray-800 flex items-center justify-between">
-            <h2 className="font-bold text-sm text-white truncate">
-              {selectedCompany ? selectedCompany.name : 'Şirket Seçin'}
-            </h2>
-            <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400">
-              Ücretsiz
-            </span>
+      {/* MOBILE TOP APP BAR (< lg) */}
+      <header className="lg:hidden sticky top-0 z-30 h-14 bg-discord-sidebar border-b border-gray-800 px-3.5 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className="relative p-2 rounded-xl bg-discord-card text-gray-200 border border-gray-800"
+            aria-label="Menüyü Aç"
+          >
+            <Menu className="w-5 h-5" />
+            {totalAlertBadges > 0 && (
+              <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-red-500" />
+            )}
+          </button>
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-white truncate">
+              {selectedCompany ? selectedCompany.name : 'QR Personel Takip'}
+            </div>
+            <div className="text-[11px] text-indigo-400 font-semibold truncate">
+              {activeNavLabel}
+            </div>
           </div>
-
-          {/* Nav Links */}
-          <nav className="p-2.5 space-y-1">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active = activeNav === item.id;
-              const badgeCount =
-                item.id === 'EMPLOYEES'
-                  ? (empCounts.expiredInvites || 0) + (empCounts.pendingVacations || 0)
-                  : 0;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => setActiveNav(item.id)}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition ${
-                    active
-                      ? 'bg-discord-active text-white'
-                      : 'text-gray-400 hover:bg-discord-hover hover:text-gray-200'
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <Icon className={`w-4 h-4 ${active ? 'text-indigo-400' : 'text-gray-400'}`} />
-                    <span>{item.label}</span>
-                  </div>
-                  {badgeCount > 0 && (
-                    <span
-                      title="Bekleyen izin talebi veya süresi dolan davet var"
-                      className="px-1.5 py-0.5 text-[10px] rounded-full bg-red-500 text-white font-bold"
-                    >
-                      {badgeCount}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
         </div>
 
-        {/* Moderator Profile Footer */}
-        <div className="p-3 bg-discord-card border-t border-gray-800 flex items-center justify-between">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-full bg-discord-blurple flex items-center justify-center text-xs font-bold text-white shrink-0">
-              {session?.user?.name?.[0]?.toUpperCase() || 'Y'}
-            </div>
-            <div className="truncate">
-              <div className="text-xs font-bold text-white truncate">{session?.user?.name}</div>
-              <div className="text-[10px] text-gray-400 truncate">Yönetici Hesabı</div>
-            </div>
-          </div>
+        {/* Mobile Quick Company Switcher Pills */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {companies.slice(0, 3).map((comp) => {
+            const isSelected = selectedCompany?._id === comp._id;
+            const initials = comp.name
+              .split(' ')
+              .map((w) => w[0])
+              .join('')
+              .slice(0, 2)
+              .toUpperCase();
+            return (
+              <button
+                key={comp._id}
+                onClick={() => {
+                  setSelectedCompany(comp);
+                  setSelectedEmployee(null);
+                }}
+                className={`w-8 h-8 rounded-xl text-xs font-bold flex items-center justify-center transition ${
+                  isSelected
+                    ? 'bg-discord-blurple text-white shadow'
+                    : 'bg-discord-card text-gray-400 border border-gray-800'
+                }`}
+              >
+                {initials}
+              </button>
+            );
+          })}
           <button
-            onClick={onLogout}
-            title="Çıkış Yap"
-            className="p-2 rounded-lg text-gray-400 hover:text-red-400 hover:bg-gray-800 transition"
+            onClick={() => setShowAddCompany(true)}
+            className="w-8 h-8 rounded-xl bg-discord-card text-emerald-400 border border-gray-800 flex items-center justify-center"
+            title="Yeni Şirket Ekle"
           >
-            <LogOut className="w-4 h-4" />
+            <Plus className="w-4 h-4" />
           </button>
         </div>
-      </aside>
+      </header>
+
+      {/* MOBILE SLIDE-OVER BACKDROP */}
+      {mobileMenuOpen && (
+        <div
+          onClick={() => setMobileMenuOpen(false)}
+          className="lg:hidden fixed inset-0 bg-black/70 z-40 backdrop-blur-xs"
+        />
+      )}
+
+      {/* SIDEBAR CONTAINER (Fixed Slide-Over on Mobile, Permanent Left Rail + Sidebar on Desktop) */}
+      <div
+        className={`fixed inset-y-0 left-0 z-50 flex transition-transform duration-200 ease-out lg:static lg:translate-x-0 shrink-0 ${
+          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        {/* 1. Leftmost Discord Server Rail (Multi-Company Switcher) */}
+        <aside className="w-[68px] sm:w-[72px] bg-discord-rail flex flex-col items-center py-4 gap-3 border-r border-gray-800/80 shrink-0">
+          {companies.map((comp) => {
+            const isSelected = selectedCompany?._id === comp._id;
+            const initials = comp.name
+              .split(' ')
+              .map((w) => w[0])
+              .join('')
+              .slice(0, 2)
+              .toUpperCase();
+            return (
+              <button
+                key={comp._id}
+                onClick={() => {
+                  setSelectedCompany(comp);
+                  setSelectedEmployee(null);
+                  setMobileMenuOpen(false);
+                }}
+                title={comp.name}
+                className={`relative group w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center font-bold text-sm transition-all ${
+                  isSelected
+                    ? 'rounded-2xl bg-discord-blurple text-white shadow-lg shadow-indigo-500/30'
+                    : 'rounded-3xl bg-discord-main text-gray-300 hover:rounded-2xl hover:bg-discord-blurple hover:text-white'
+                }`}
+              >
+                {isSelected && (
+                  <span className="absolute -left-3 w-1.5 h-8 bg-white rounded-r-full" />
+                )}
+                {initials}
+              </button>
+            );
+          })}
+
+          <button
+            onClick={() => {
+              setMobileMenuOpen(false);
+              setShowAddCompany(true);
+            }}
+            title="Yeni Şirket Ekle"
+            className="w-11 h-11 sm:w-12 sm:h-12 rounded-3xl hover:rounded-2xl bg-discord-main hover:bg-emerald-600 text-emerald-400 hover:text-white flex items-center justify-center transition-all"
+          >
+            <Plus className="w-6 h-6" />
+          </button>
+        </aside>
+
+        {/* 2. Secondary Vertical Navigation Bar */}
+        <aside className="w-60 bg-discord-sidebar flex flex-col justify-between border-r border-gray-800/80 shrink-0">
+          <div>
+            {/* Company Header */}
+            <div className="h-14 px-4 border-b border-gray-800 flex items-center justify-between gap-2">
+              <h2 className="font-bold text-sm text-white truncate">
+                {selectedCompany ? selectedCompany.name : 'Şirket Seçin'}
+              </h2>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400">
+                  Ücretsiz
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="lg:hidden p-1 text-gray-400 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Nav Links */}
+            <nav className="p-2.5 space-y-1">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = activeNav === item.id;
+                const badgeCount = item.id === 'EMPLOYEES' ? totalAlertBadges : 0;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      setActiveNav(item.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition ${
+                      active
+                        ? 'bg-discord-active text-white'
+                        : 'text-gray-400 hover:bg-discord-hover hover:text-gray-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <Icon className={`w-4 h-4 ${active ? 'text-indigo-400' : 'text-gray-400'}`} />
+                      <span>{item.label}</span>
+                    </div>
+                    {badgeCount > 0 && (
+                      <span
+                        title="Bekleyen izin talebi veya süresi dolan davet var"
+                        className="px-1.5 py-0.5 text-[10px] rounded-full bg-red-500 text-white font-bold"
+                      >
+                        {badgeCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+
+          {/* Moderator Profile Footer */}
+          <div className="p-3 bg-discord-card border-t border-gray-800 flex items-center justify-between">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-full bg-discord-blurple flex items-center justify-center text-xs font-bold text-white shrink-0">
+                {session?.user?.name?.[0]?.toUpperCase() || 'Y'}
+              </div>
+              <div className="truncate">
+                <div className="text-xs font-bold text-white truncate">{session?.user?.name}</div>
+                <div className="text-[10px] text-gray-400 truncate">Yönetici Hesabı</div>
+              </div>
+            </div>
+            <button
+              onClick={onLogout}
+              title="Çıkış Yap"
+              className="p-2 rounded-lg text-gray-400 hover:text-red-400 hover:bg-gray-800 transition"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        </aside>
+      </div>
 
       {/* 3. Main Content Area */}
-      <main className="flex-1 flex flex-col h-screen overflow-y-auto">
+      <main className="flex-1 flex flex-col lg:h-screen lg:overflow-y-auto pb-20 lg:pb-0">
         {!selectedCompany ? (
-          <div className="m-auto text-center p-8 max-w-md space-y-4">
+          <div className="m-auto text-center p-6 sm:p-8 max-w-md space-y-4">
             <QrCode className="w-12 h-12 text-indigo-400 mx-auto" />
             <h2 className="text-xl font-bold text-white">Hoş Geldiniz! İlk Şirketinizi Oluşturun</h2>
             <p className="text-xs text-gray-400">
-              Personellerinizi eklemek ve canlı QR Kiosk ekranını başlatmak için sol menüdeki (+) butonuna tıklayarak ilk şirketinizi oluşturun.
+              Personellerinizi eklemek ve canlı QR Kiosk ekranını başlatmak için (+) butonuna tıklayarak ilk şirketinizi oluşturun.
             </p>
             <button
               onClick={() => setShowAddCompany(true)}
@@ -852,7 +952,7 @@ export default function ModeratorDashboard({ session, onLogout }) {
             </button>
           </div>
         ) : (
-          <div className="p-6 space-y-6 flex-1">
+          <div className="p-3.5 sm:p-6 space-y-5 sm:space-y-6 flex-1">
             {/* VIEW 1: AKTİF RAPOR */}
             {activeNav === 'LIVE_REPORT' && (
               <div className="space-y-6">
@@ -924,18 +1024,130 @@ export default function ModeratorDashboard({ session, onLogout }) {
                   </div>
                 </div>
 
-                {/* Roster Table */}
+                {/* Roster List (Mobile Cards on < md, Full Table on >= md) */}
                 <div className="bg-discord-sidebar border border-gray-800 rounded-2xl overflow-hidden">
-                  <div className="px-5 py-4 border-b border-gray-800 flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-white">Bugünkü Personel Yoklama Listesi</h3>
-                    <span className="text-xs text-gray-400">
-                      Toplam {liveReport?.summary?.totalActiveStaff ?? 0} Aktif Personel
+                  <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-gray-800 flex items-center justify-between gap-2">
+                    <h3 className="text-xs sm:text-sm font-bold text-white">
+                      Bugünkü Personel Yoklama Listesi
+                    </h3>
+                    <span className="whitespace-nowrap shrink-0 text-[11px] sm:text-xs font-medium px-2.5 py-0.5 rounded-full bg-discord-card text-gray-300 border border-gray-800">
+                      {liveReport?.summary?.totalActiveStaff ?? 0} Aktif Personel
                     </span>
                   </div>
-                  <div className="overflow-x-auto">
+
+                  {/* Mobile Card List (< md) */}
+                  <div className="md:hidden divide-y divide-gray-800/70">
+                    {!liveReport?.roster?.length ? (
+                      <div className="p-8 text-center text-xs text-gray-500">
+                        Bu şirkette henüz aktif personel bulunmuyor.
+                      </div>
+                    ) : (
+                      liveReport.roster.map((r) => (
+                        <div key={r._id} className="p-4 space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-sm font-bold text-white">
+                                {r.firstName} {r.lastName}
+                              </div>
+                              <div className="text-xs text-gray-400 mt-0.5">
+                                {r.role} • {r.workMode}
+                              </div>
+                            </div>
+                            <div className="shrink-0">
+                              {r.liveState === 'IN' && (
+                                <span className="whitespace-nowrap inline-block px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[11px] font-semibold border border-emerald-500/30">
+                                  İçeride {r.isLate ? '(Geç)' : ''}
+                                </span>
+                              )}
+                              {r.liveState === 'OUT' && (
+                                <span className="whitespace-nowrap inline-block px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400 text-[11px] font-semibold border border-amber-500/30">
+                                  Çıkış Yaptı {r.isEarlyLeave ? '(Erken)' : ''}
+                                </span>
+                              )}
+                              {r.liveState === 'ON_LEAVE' && (
+                                <span className="whitespace-nowrap inline-block px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 text-[11px] font-semibold border border-indigo-500/30">
+                                  Onaylı İzinli
+                                </span>
+                              )}
+                              {r.liveState === 'OFF_DAY' && (
+                                <span className="whitespace-nowrap inline-block px-2.5 py-0.5 rounded-full bg-gray-800 text-gray-300 text-[11px] font-semibold border border-gray-700">
+                                  Vardiya Tatili (OFF)
+                                </span>
+                              )}
+                              {r.liveState === 'ABSENT' && (
+                                <span className="whitespace-nowrap inline-block px-2.5 py-0.5 rounded-full bg-red-500/15 text-red-300 text-[11px] font-semibold border border-red-500/30">
+                                  Giriş Yok
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 bg-discord-card px-3 py-2 rounded-xl border border-gray-800/80 text-xs">
+                            <div>
+                              <span className="text-gray-400">Vardiya: </span>
+                              {r.effectiveSchedule?.isOffDay ? (
+                                <span className="text-gray-300 font-semibold">Boş Gün (OFF)</span>
+                              ) : (
+                                <span className="font-mono text-indigo-300 font-semibold">
+                                  {r.effectiveSchedule?.startTime} – {r.effectiveSchedule?.endTime}
+                                </span>
+                              )}
+                              <span className="text-[11px] text-gray-500 ml-1.5">
+                                ({r.scheduleType === 'DYNAMIC' ? 'Dinamik' : 'Sabit'})
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-3 font-mono text-[11px]">
+                              <span className="text-gray-400">
+                                G:{' '}
+                                <strong className="text-gray-200">
+                                  {r.firstCheckInTime
+                                    ? new Date(r.firstCheckInTime).toLocaleTimeString('tr-TR', {
+                                        hour: '2-digit',
+                                        minute: '2-digit'
+                                      })
+                                    : '—'}
+                                </strong>
+                              </span>
+                              <span className="text-gray-400">
+                                Ç:{' '}
+                                <strong className="text-gray-200">
+                                  {r.lastCheckOutTime
+                                    ? new Date(r.lastCheckOutTime).toLocaleTimeString('tr-TR', {
+                                        hour: '2-digit',
+                                        minute: '2-digit'
+                                      })
+                                    : '—'}
+                                </strong>
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex justify-end">
+                            <button
+                              onClick={() => {
+                                setManualTimestamp(new Date().toISOString().slice(0, 16));
+                                setManualModal({
+                                  employeeId: r._id,
+                                  name: `${r.firstName} ${r.lastName}`,
+                                  type: r.liveState === 'IN' ? 'CHECK_OUT' : 'CHECK_IN'
+                                });
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-discord-card hover:bg-gray-700 text-gray-200 border border-gray-700 text-xs font-medium"
+                            >
+                              + Manuel Giriş / Çıkış Ekle
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  {/* Desktop Table (>= md) */}
+                  <div className="hidden md:block overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
-                        <tr className="border-b border-gray-800 text-gray-400 bg-discord-card">
+                        <tr className="border-b border-gray-800 text-gray-400 bg-discord-card whitespace-nowrap">
                           <th className="py-3 px-4">Personel</th>
                           <th className="py-3 px-4">Bugünkü Vardiya</th>
                           <th className="py-3 px-4">Anlık Durum</th>
@@ -960,7 +1172,7 @@ export default function ModeratorDashboard({ session, onLogout }) {
                                   {r.role} • {r.workMode}
                                 </div>
                               </td>
-                              <td className="py-3 px-4">
+                              <td className="py-3 px-4 whitespace-nowrap">
                                 {r.effectiveSchedule?.isOffDay ? (
                                   <span className="text-gray-500 font-medium">Boş Gün (OFF)</span>
                                 ) : (
@@ -974,7 +1186,7 @@ export default function ModeratorDashboard({ session, onLogout }) {
                                     : 'Sabit Mesai'}
                                 </div>
                               </td>
-                              <td className="py-3 px-4">
+                              <td className="py-3 px-4 whitespace-nowrap">
                                 {r.liveState === 'IN' && (
                                   <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-semibold">
                                     İçeride {r.isLate ? '(Geç Giriş)' : ''}
@@ -1001,7 +1213,7 @@ export default function ModeratorDashboard({ session, onLogout }) {
                                   </span>
                                 )}
                               </td>
-                              <td className="py-3 px-4 font-mono text-gray-300">
+                              <td className="py-3 px-4 font-mono text-gray-300 whitespace-nowrap">
                                 {r.firstCheckInTime
                                   ? new Date(r.firstCheckInTime).toLocaleTimeString('tr-TR', {
                                       hour: '2-digit',
@@ -1009,7 +1221,7 @@ export default function ModeratorDashboard({ session, onLogout }) {
                                     })
                                   : '—'}
                               </td>
-                              <td className="py-3 px-4 font-mono text-gray-300">
+                              <td className="py-3 px-4 font-mono text-gray-300 whitespace-nowrap">
                                 {r.lastCheckOutTime
                                   ? new Date(r.lastCheckOutTime).toLocaleTimeString('tr-TR', {
                                       hour: '2-digit',
@@ -1017,7 +1229,7 @@ export default function ModeratorDashboard({ session, onLogout }) {
                                     })
                                   : '—'}
                               </td>
-                              <td className="py-3 px-4 text-right">
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
                                 <button
                                   onClick={() => {
                                     setManualTimestamp(new Date().toISOString().slice(0, 16));
@@ -1051,18 +1263,18 @@ export default function ModeratorDashboard({ session, onLogout }) {
                     selectedEmployee ? 'lg:col-span-5' : 'lg:col-span-12'
                   } bg-discord-sidebar border border-gray-800 rounded-2xl overflow-hidden`}
                 >
-                  <div className="p-4 border-b border-gray-800 space-y-3">
+                  <div className="p-3.5 sm:p-4 border-b border-gray-800 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5 bg-discord-darkest p-1 rounded-xl border border-gray-800">
                         <button
                           onClick={() => {
                             setShowArchived(false);
                             setSelectedEmployee(null);
                           }}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                          className={`whitespace-nowrap px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
                             !showArchived
-                              ? 'bg-discord-blurple text-white'
-                              : 'bg-discord-card text-gray-400 hover:text-white'
+                              ? 'bg-discord-blurple text-white shadow'
+                              : 'text-gray-400 hover:text-white'
                           }`}
                         >
                           Aktif Ekip ({empCounts.active})
@@ -1072,23 +1284,23 @@ export default function ModeratorDashboard({ session, onLogout }) {
                             setShowArchived(true);
                             setSelectedEmployee(null);
                           }}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                          className={`whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
                             showArchived
-                              ? 'bg-amber-600 text-white'
-                              : 'bg-discord-card text-gray-400 hover:text-white'
+                              ? 'bg-amber-600 text-white shadow'
+                              : 'text-gray-400 hover:text-white'
                           }`}
                         >
-                          <Archive className="w-3.5 h-3.5" />
-                          Eski Personeller / Arşiv ({empCounts.archived})
+                          <Archive className="w-3.5 h-3.5 shrink-0" />
+                          Arşiv ({empCounts.archived})
                         </button>
                       </div>
 
                       {!showArchived && (
                         <button
                           onClick={() => setShowAddEmployeeModal(true)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition"
+                          className="whitespace-nowrap inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition"
                         >
-                          <UserPlus className="w-3.5 h-3.5" />
+                          <UserPlus className="w-3.5 h-3.5 shrink-0" />
                           + Yeni Personel Ekle
                         </button>
                       )}
@@ -1129,54 +1341,63 @@ export default function ModeratorDashboard({ session, onLogout }) {
                                 setDrawerTab('GENEL');
                               }
                             }}
-                            className={`p-4 flex items-center justify-between gap-3 cursor-pointer transition ${
+                            className={`p-3.5 sm:p-4 flex items-start gap-3 cursor-pointer transition ${
                               isSelected ? 'bg-discord-active' : 'hover:bg-discord-hover/60'
                             }`}
                           >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <div className="w-10 h-10 rounded-xl bg-discord-blurple/20 border border-indigo-500/30 text-indigo-300 font-bold text-xs flex items-center justify-center shrink-0">
-                                {emp.firstName?.[0]}
-                                {emp.lastName?.[0]}
-                              </div>
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-2">
-                                  <span className="text-sm font-bold text-white truncate">
-                                    {emp.firstName} {emp.lastName}
-                                  </span>
-                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-discord-card text-gray-400 border border-gray-700 shrink-0">
-                                    {emp.scheduleType === 'DYNAMIC' ? 'Dinamik Vardiya' : `${emp.shiftStartTime || '09:00'}–${emp.shiftEndTime || '18:00'}`}
-                                  </span>
-                                </div>
-                                <div className="text-xs text-gray-400 truncate mt-0.5">
-                                  {emp.role} • {emp.workMode} •{' '}
-                                  <span className="font-mono text-gray-500">@{emp.username}</span>
-                                </div>
-                              </div>
+                            <div className="w-10 h-10 rounded-xl bg-discord-blurple/20 border border-indigo-500/30 text-indigo-300 font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                              {emp.firstName?.[0]}
+                              {emp.lastName?.[0]}
                             </div>
 
-                            <div className="flex flex-col items-end gap-1.5 shrink-0">
-                              <div className="flex items-center gap-1.5">
-                                {emp.pendingVacationCount > 0 && (
-                                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500 text-gray-950 animate-pulse">
-                                    <Bell className="w-3 h-3" />
-                                    İzin Talebi ({emp.pendingVacationCount})
-                                  </span>
-                                )}
+                            <div className="flex-1 min-w-0 space-y-1.5">
+                              {/* Line 1: Full Employee Name + Status Badge */}
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-sm font-bold text-white truncate">
+                                  {emp.firstName} {emp.lastName}
+                                </span>
                                 {renderStatusBadge(emp)}
                               </div>
-                              {emp.computedStatus === 'INVITE_EXPIRED' && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleSendInviteLink(emp._id);
-                                  }}
-                                  disabled={sendingInviteId === emp._id}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-discord-blurple hover:bg-discord-blurpleHover text-white text-[10px] font-semibold"
-                                >
-                                  <Send className="w-2.5 h-2.5" />
-                                  {sendingInviteId === emp._id ? 'Gönderiliyor...' : 'Yeni Bağlantı Gönder'}
-                                </button>
+
+                              {/* Line 2: Role, WorkMode & Shift Tag */}
+                              <div className="flex flex-wrap items-center gap-1.5 text-xs text-gray-400">
+                                <span className="truncate">{emp.role}</span>
+                                <span>•</span>
+                                <span>{emp.workMode}</span>
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-discord-card text-indigo-300 border border-gray-700 font-medium">
+                                  {emp.scheduleType === 'DYNAMIC'
+                                    ? 'Dinamik Vardiya'
+                                    : `${emp.shiftStartTime || '09:00'}–${emp.shiftEndTime || '18:00'}`}
+                                </span>
+                              </div>
+
+                              {/* Line 3: Pending Leave Request or Expired Invite Resend Action */}
+                              {(emp.pendingVacationCount > 0 ||
+                                emp.computedStatus === 'INVITE_EXPIRED') && (
+                                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                  {emp.pendingVacationCount > 0 && (
+                                    <span className="whitespace-nowrap inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500 text-gray-950 animate-pulse">
+                                      <Bell className="w-3 h-3" />
+                                      İzin Talebi ({emp.pendingVacationCount})
+                                    </span>
+                                  )}
+                                  {emp.computedStatus === 'INVITE_EXPIRED' && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleSendInviteLink(emp._id);
+                                      }}
+                                      disabled={sendingInviteId === emp._id}
+                                      className="whitespace-nowrap inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-discord-blurple hover:bg-discord-blurpleHover text-white text-[11px] font-semibold"
+                                    >
+                                      <Send className="w-3 h-3" />
+                                      {sendingInviteId === emp._id
+                                        ? 'Gönderiliyor...'
+                                        : 'Yeni Bağlantı Gönder'}
+                                    </button>
+                                  )}
+                                </div>
                               )}
                             </div>
                           </div>
@@ -1186,38 +1407,45 @@ export default function ModeratorDashboard({ session, onLogout }) {
                   </div>
                 </div>
 
-                {/* Right Split-Pane 4-Tab Employee Drawer */}
+                {/* Right Split-Pane 4-Tab Employee Drawer (Full-Screen Sheet on Mobile, Right Split-Pane on Desktop) */}
                 {selectedEmployee && (
-                  <div className="lg:col-span-7 bg-discord-sidebar border border-gray-800 rounded-2xl overflow-hidden shadow-2xl">
+                  <div className="fixed inset-0 z-40 bg-discord-sidebar overflow-y-auto lg:static lg:z-auto lg:col-span-7 lg:border lg:border-gray-800 lg:rounded-2xl lg:overflow-hidden shadow-2xl pb-24 lg:pb-0">
                     {/* Drawer Header */}
-                    <div className="p-5 bg-discord-card border-b border-gray-800 flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <div className="w-12 h-12 rounded-2xl bg-discord-blurple flex items-center justify-center font-bold text-white">
+                    <div className="sticky top-0 z-10 p-4 sm:p-5 bg-discord-card border-b border-gray-800 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedEmployee(null)}
+                          className="lg:hidden p-2 rounded-xl bg-discord-sidebar border border-gray-700 text-gray-200 shrink-0"
+                        >
+                          <ChevronLeft className="w-4 h-4" />
+                        </button>
+                        <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-discord-blurple flex items-center justify-center font-bold text-white shrink-0">
                           {selectedEmployee.firstName?.[0]}
                           {selectedEmployee.lastName?.[0]}
                         </div>
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <h3 className="text-base font-bold text-white">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <h3 className="text-sm sm:text-base font-bold text-white truncate">
                               {selectedEmployee.firstName} {selectedEmployee.lastName}
                             </h3>
                             {renderStatusBadge(selectedEmployee)}
                           </div>
-                          <p className="text-xs text-gray-400 mt-0.5">
+                          <p className="text-[11px] sm:text-xs text-gray-400 mt-0.5 truncate">
                             {selectedEmployee.email} • @{selectedEmployee.username}
                           </p>
                         </div>
                       </div>
                       <button
                         onClick={() => setSelectedEmployee(null)}
-                        className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800"
+                        className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800 shrink-0"
                       >
                         <X className="w-5 h-5" />
                       </button>
                     </div>
 
-                    {/* 4 Turkish Tabs */}
-                    <div className="grid grid-cols-4 border-b border-gray-800 bg-discord-rail/60 text-xs font-semibold">
+                    {/* 4 Turkish Tabs (Scrollable on narrow screens) */}
+                    <div className="grid grid-cols-4 border-b border-gray-800 bg-discord-rail/60 text-[11px] sm:text-xs font-semibold overflow-x-auto">
                       {[
                         { id: 'GENEL', label: 'Genel Bilgiler', icon: UserCheck },
                         { id: 'OZLUK', label: 'Özlük & Vardiya', icon: Briefcase },
@@ -1597,9 +1825,22 @@ export default function ModeratorDashboard({ session, onLogout }) {
                             </div>
                           </form>
 
-                          {/* Interactive 7-Day Dynamic Shift Planner */}
+                          {/* Shortcut to Master Haftalık Mesai Table + Single-Employee Mini Planner */}
                           {selectedEmployee.scheduleType === 'DYNAMIC' && (
                             <div className="bg-discord-card p-4 rounded-2xl border border-indigo-500/30 space-y-4">
+                              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-gray-800">
+                                <span className="text-xs text-gray-300">
+                                  Tüm ekibin vardiyalarını yan yana tabloda görmek ve atamak için:
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveNav('WEEKLY_SHIFTS')}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-discord-blurple hover:bg-discord-blurpleHover text-white text-xs font-semibold transition"
+                                >
+                                  <Calendar className="w-3.5 h-3.5" />
+                                  Haftalık Mesai Tablosunu Aç →
+                                </button>
+                              </div>
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div>
                                   <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-300">
@@ -2025,6 +2266,25 @@ export default function ModeratorDashboard({ session, onLogout }) {
               </div>
             )}
 
+            {/* VIEW 2.5: HAFTALIK MESAİ (Master Weekly Shift Table — PERSONEL x 7 GÜN) */}
+            {activeNav === 'WEEKLY_SHIFTS' && (
+              <WeeklyShiftTableView
+                company={selectedCompany}
+                employees={employees}
+                onRefreshEmployees={fetchEmployees}
+                showNotice={showNotice}
+              />
+            )}
+
+            {/* VIEW 2.8: DUYURULAR (Company Announcements & Email Broadcasts) */}
+            {activeNav === 'ANNOUNCEMENTS' && (
+              <AnnouncementsView
+                company={selectedCompany}
+                employees={employees}
+                showNotice={showNotice}
+              />
+            )}
+
             {/* VIEW 3: AYLIK ÖZET (Monthly Attendance & Puantaj CSV Export) */}
             {activeNav === 'MONTHLY' && (
               <div className="space-y-6">
@@ -2423,6 +2683,48 @@ export default function ModeratorDashboard({ session, onLogout }) {
           </div>
         )}
       </main>
+
+      {/* MOBILE BOTTOM NAVIGATION BAR (< lg) */}
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-discord-sidebar/95 backdrop-blur-md border-t border-gray-800 grid grid-cols-5 h-16 px-1">
+        {[
+          { id: 'LIVE_REPORT', shortLabel: 'Rapor', icon: Activity },
+          { id: 'EMPLOYEES', shortLabel: 'Personel', icon: Users, badge: totalAlertBadges },
+          { id: 'WEEKLY_SHIFTS', shortLabel: 'Vardiya', icon: Calendar },
+          { id: 'ANNOUNCEMENTS', shortLabel: 'Duyuru', icon: Megaphone },
+          { id: 'MORE_MENU', shortLabel: 'Menü', icon: Menu }
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const isActive =
+            tab.id === 'MORE_MENU'
+              ? ['MONTHLY', 'KIOSK', 'SETTINGS'].includes(activeNav)
+              : activeNav === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                if (tab.id === 'MORE_MENU') {
+                  setMobileMenuOpen(true);
+                } else {
+                  setActiveNav(tab.id);
+                  setMobileMenuOpen(false);
+                }
+              }}
+              className={`relative flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition ${
+                isActive ? 'text-indigo-400' : 'text-gray-400 hover:text-gray-200'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span>{tab.shortLabel}</span>
+              {tab.badge > 0 && (
+                <span className="absolute top-1.5 right-3 px-1.5 py-0.2 rounded-full bg-red-500 text-white text-[9px] font-bold">
+                  {tab.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
 
       {/* MODAL: Add Company */}
       {showAddCompany && (

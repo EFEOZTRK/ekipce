@@ -11,9 +11,13 @@ import {
   Building2,
   Palmtree,
   Plus,
-  X
+  X,
+  Megaphone,
+  Check,
+  Camera
 } from 'lucide-react';
 import api from '../api';
+import CameraQrScanner from '../components/CameraQrScanner';
 
 export default function EmployeePortalPage({ session, onLogout }) {
   const [searchParams] = useSearchParams();
@@ -31,6 +35,11 @@ export default function EmployeePortalPage({ session, onLogout }) {
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [manualQrInput, setManualQrInput] = useState('');
   const [onlineLoading, setOnlineLoading] = useState(false);
+  const [showCameraScanner, setShowCameraScanner] = useState(false);
+
+  // Employee Announcements / Notifications Bar State
+  const [announcements, setAnnouncements] = useState([]);
+  const [unreadAnnCount, setUnreadAnnCount] = useState(0);
 
   // Self-Service Vacation Request Modal State
   const [showLeaveModal, setShowLeaveModal] = useState(false);
@@ -47,13 +56,28 @@ export default function EmployeePortalPage({ session, onLogout }) {
 
   const fetchMyStatus = useCallback(async () => {
     try {
-      const { data } = await api.get('/attendance/my-status');
-      setMyStatus(data);
+      const [statusRes, annRes] = await Promise.all([
+        api.get('/attendance/my-status'),
+        api.get('/announcements/my')
+      ]);
+      setMyStatus(statusRes.data);
+      setAnnouncements(annRes.data?.announcements || []);
+      setUnreadAnnCount(annRes.data?.unreadCount || 0);
     } catch (_) {
     } finally {
       setLoadingStatus(false);
     }
   }, []);
+
+  const handleMarkAnnouncementRead = async (annId) => {
+    try {
+      await api.patch(`/announcements/${annId}/read`);
+      setAnnouncements((prev) =>
+        prev.map((a) => (a._id === annId ? { ...a, isRead: true } : a))
+      );
+      setUnreadAnnCount((prev) => Math.max(0, prev - 1));
+    } catch (_) {}
+  };
 
   const executeQrScan = useCallback(
     async (tokenToUse) => {
@@ -251,6 +275,72 @@ export default function EmployeePortalPage({ session, onLogout }) {
         )}
 
         {/* Current Live Status Card */}
+        {announcements.length > 0 && (
+          <div className="bg-discord-sidebar border border-gray-800 rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-gray-300 flex items-center gap-2">
+                <Megaphone className="w-4 h-4 text-indigo-400" />
+                Şirket Duyuruları & Bildirimler
+              </h3>
+              {unreadAnnCount > 0 && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-500 text-white">
+                  {unreadAnnCount} Yeni
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-2 max-h-56 overflow-y-auto">
+              {announcements.map((ann) => (
+                <div
+                  key={ann._id}
+                  className={`p-3 rounded-xl border text-xs space-y-1.5 ${
+                    ann.priority === 'URGENT'
+                      ? 'bg-red-500/10 border-red-500/40'
+                      : 'bg-discord-card border-gray-800'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      {ann.priority === 'URGENT' && (
+                        <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-red-500 text-white">
+                          Acil
+                        </span>
+                      )}
+                      <span className="font-bold text-white">{ann.title}</span>
+                    </div>
+                    {!ann.isRead ? (
+                      <button
+                        type="button"
+                        onClick={() => handleMarkAnnouncementRead(ann._id)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-discord-blurple hover:bg-discord-blurpleHover text-white text-[10px] font-semibold shrink-0"
+                      >
+                        <Check className="w-3 h-3" />
+                        Okudum
+                      </button>
+                    ) : (
+                      <span className="text-[10px] text-emerald-400 font-medium shrink-0">
+                        ✓ Okundu
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-gray-300 leading-relaxed whitespace-pre-line">
+                    {ann.content}
+                  </p>
+                  <div className="text-[10px] text-gray-500">
+                    {new Date(ann.createdAt).toLocaleDateString('tr-TR', {
+                      day: '2-digit',
+                      month: 'short',
+                      hour: '2-digit',
+                      minute: '2-digit'
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Current Live Status Card */}
         <div className="bg-discord-sidebar border border-gray-800 rounded-2xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-gray-400">
@@ -414,31 +504,61 @@ export default function EmployeePortalPage({ session, onLogout }) {
           </div>
         </div>
 
-        {/* QR Scan Helper / Test Simulator */}
-        <div className="bg-discord-sidebar border border-gray-800 rounded-2xl p-5 space-y-3">
-          <div className="flex items-center gap-2.5">
-            <QrCode className="w-5 h-5 text-indigo-400" />
-            <h3 className="text-sm font-bold text-white">Kiosk QR Kod Okutma</h3>
+        {/* Kiosk Camera QR Scanner & Manual Link Card */}
+        <div className="bg-discord-sidebar border border-gray-800 rounded-2xl p-4 sm:p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <QrCode className="w-4 h-4 text-indigo-400 shrink-0" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-gray-400 truncate">
+                Kiosk QR Kod Okutma
+              </h3>
+            </div>
+            {!showCameraScanner && (
+              <button
+                type="button"
+                onClick={() => setShowCameraScanner(true)}
+                className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-discord-blurple hover:bg-discord-blurpleHover text-white text-xs font-semibold transition"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                Kamerayı Aç
+              </button>
+            )}
           </div>
-          <p className="text-xs text-gray-400 leading-relaxed">
-            Ofisteki Kiosk ekranında yer alan QR kodu telefonunuzun kamerasıyla okuttuğunuzda bu sayfa otomatik olarak açılır ve giriş/çıkış işleminizi tamamlar.
-          </p>
 
-          <form onSubmit={handleManualTokenSubmit} className="pt-2 flex gap-2">
-            <input
-              type="text"
-              value={manualQrInput}
-              onChange={(e) => setManualQrInput(e.target.value)}
-              placeholder="Test için Kiosk bağlantısını veya QR anahtarını yapıştırın..."
-              className="flex-1 bg-discord-darkest border border-gray-700 rounded-xl px-3 py-2 text-xs text-white placeholder-gray-500 outline-none focus:border-discord-blurple"
+          {showCameraScanner ? (
+            <CameraQrScanner
+              onScanDetected={(token) => {
+                setShowCameraScanner(false);
+                executeQrScan(token);
+              }}
+              onClose={() => setShowCameraScanner(false)}
             />
-            <button
-              type="submit"
-              className="px-3.5 py-2 rounded-xl bg-discord-blurple hover:bg-discord-blurpleHover text-white text-xs font-semibold shrink-0 transition"
-            >
-              Okut
-            </button>
-          </form>
+          ) : (
+            <p className="text-xs text-gray-400 leading-relaxed">
+              İş yerine geldiğinizde <strong>Kamerayı Aç</strong> butonuna dokunarak Kiosk ekranındaki QR kodu okutabilirsiniz.
+            </p>
+          )}
+
+          <details className="pt-1 border-t border-gray-800/70 text-xs text-gray-400">
+            <summary className="cursor-pointer hover:text-gray-200 select-none font-medium text-[11px]">
+              Manuel Bağlantı / Anahtar İle Okut (Test)
+            </summary>
+            <form onSubmit={handleManualTokenSubmit} className="pt-2.5 flex gap-2">
+              <input
+                type="text"
+                value={manualQrInput}
+                onChange={(e) => setManualQrInput(e.target.value)}
+                placeholder="Kiosk bağlantısını veya QR anahtarını yapıştırın..."
+                className="flex-1 bg-discord-darkest border border-gray-700 rounded-xl px-3 py-2 text-xs text-white placeholder-gray-500 outline-none focus:border-discord-blurple"
+              />
+              <button
+                type="submit"
+                className="px-3.5 py-2 rounded-xl bg-discord-card hover:bg-gray-700 border border-gray-700 text-white text-xs font-semibold shrink-0 transition"
+              >
+                Okut
+              </button>
+            </form>
+          </details>
         </div>
 
         {/* Recent Logs */}

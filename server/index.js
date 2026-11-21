@@ -11,6 +11,7 @@ const vacationRoutes = require('./routes/vacations');
 const attendanceRoutes = require('./routes/attendance');
 const billingRoutes = require('./routes/billing');
 const shiftRoutes = require('./routes/shifts');
+const announcementRoutes = require('./routes/announcements');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -41,6 +42,7 @@ app.use('/api/vacations', vacationRoutes);
 app.use('/api/attendance', attendanceRoutes);
 app.use('/api/billing', billingRoutes);
 app.use('/api/shifts', shiftRoutes);
+app.use('/api/announcements', announcementRoutes);
 
 app.use((err, req, res, next) => {
   console.error('[ServerError]', err);
