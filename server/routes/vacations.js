@@ -3,11 +3,13 @@ const Vacation = require('../models/Vacation');
 const Employee = require('../models/Employee');
 const ShiftAssignment = require('../models/ShiftAssignment');
 const { requireAuth, requireModerator, requireEmployee, verifyCompanyOwnership } = require('../middleware/auth');
+const { sendVacationDecisionEmail } = require('../utils/emailService');
+const { recordAuditLog } = require('../utils/auditLogger');
 
 const router = express.Router();
 
 /**
- * When a vacation is APPROVED, automatically mark any existing ShiftAssignment rows
+ * When a vacation is finally APPROVED, automatically mark any existing ShiftAssignment rows
  * in that date range as isOffDay: true so a previously assigned shift doesn't conflict.
  */
 async function markShiftsAsOffForApprovedVacation(vacation) {
@@ -54,7 +56,7 @@ function computeLeaveDays({ durationType, startDate, endDate, daysCount, hoursCo
 router.get('/', requireAuth, requireModerator, async (req, res) => {
   try {
     const { companyId, employeeId, status } = req.query;
-    const company = await verifyCompanyOwnership(req.auth.id, companyId);
+    const company = await verifyCompanyOwnership(req.auth, companyId);
     if (!company) {
       return res.status(404).json({ message: 'Şirket bulunamadı.' });
     }
@@ -64,7 +66,7 @@ router.get('/', requireAuth, requireModerator, async (req, res) => {
     if (status) filter.status = status;
 
     const vacations = await Vacation.find(filter)
-      .sort({ status: -1, createdAt: -1 })
+      .sort({ createdAt: -1 })
       .populate('employeeId', 'firstName lastName role annualLeaveTotal annualLeaveUsed');
 
     return res.json({ vacations });
@@ -89,6 +91,10 @@ router.post('/request', requireAuth, requireEmployee, async (req, res) => {
       });
     }
 
+    if (!['Ücretli', 'Ücretsiz', 'Mazeret', 'Raporlu'].includes(type)) {
+      return res.status(400).json({ message: 'Geçersiz izin türü.' });
+    }
+
     const start = new Date(startDate);
     const end = new Date(endDate);
     if (end < start) {
@@ -105,7 +111,7 @@ router.post('/request', requireAuth, requireEmployee, async (req, res) => {
     const remaining = Math.max(0, (employee.annualLeaveTotal ?? 14) - (employee.annualLeaveUsed ?? 0));
     if (type === 'Ücretli' && calculatedDays > remaining) {
       return res.status(400).json({
-        message: `Yeterli yıllık izin bakiyeniz bulunmuyor (Kalan: ${remaining} gün, Talep edilen: ${calculatedDays} gün). Dilerseniz Ücretsiz İzin talep edebilirsiniz.`
+        message: `Yeterli yıllık izin bakiyeniz bulunmuyor (Kalan: ${remaining} gün, Talep edilen: ${calculatedDays} gün). Dilerseniz Ücretsiz veya Mazeret İzni talep edebilirsiniz.`
       });
     }
 
@@ -133,7 +139,7 @@ router.post('/request', requireAuth, requireEmployee, async (req, res) => {
   }
 });
 
-// POST /api/vacations — Moderator direct assignment (auto-APPROVED & updates balance)
+// POST /api/vacations — Direct assignment by Owner (auto-APPROVED) or Branch Manager (PRE_APPROVED awaiting Owner)
 router.post('/', requireAuth, requireModerator, async (req, res) => {
   try {
     const { employeeId, type, durationType, startDate, endDate, daysCount, hoursCount, description } = req.body;
@@ -148,7 +154,7 @@ router.post('/', requireAuth, requireModerator, async (req, res) => {
       return res.status(404).json({ message: 'Personel bulunamadı.' });
     }
 
-    const company = await verifyCompanyOwnership(req.auth.id, employee.companyId);
+    const company = await verifyCompanyOwnership(req.auth, employee.companyId);
     if (!company) {
       return res.status(403).json({ message: 'Yetkisiz işlem.' });
     }
@@ -167,6 +173,9 @@ router.post('/', requireAuth, requireModerator, async (req, res) => {
       hoursCount
     });
 
+    const isOwner = req.auth.role === 'MODERATOR';
+    const initialStatus = isOwner ? 'APPROVED' : 'PRE_APPROVED';
+
     const vacation = await Vacation.create({
       employeeId: employee._id,
       companyId: company._id,
@@ -177,21 +186,33 @@ router.post('/', requireAuth, requireModerator, async (req, res) => {
       daysCount: calculatedDays,
       hoursCount: durationType === 'Saatlik' ? Number(hoursCount || 1) : 0,
       description: description || '',
-      status: 'APPROVED',
-      createdBy: 'MODERATOR',
-      decidedAt: new Date()
+      status: initialStatus,
+      createdBy: isOwner ? 'MODERATOR' : 'BRANCH_MANAGER',
+      preApprovedBy: isOwner ? '' : req.auth.actorName,
+      preApprovedAt: isOwner ? null : new Date(),
+      decidedAt: isOwner ? new Date() : null
     });
 
-    // If paid leave ('Ücretli'), increment annualLeaveUsed immediately
-    if (type === 'Ücretli') {
-      employee.annualLeaveUsed = Math.round(((employee.annualLeaveUsed || 0) + calculatedDays) * 100) / 100;
-      await employee.save();
+    if (isOwner) {
+      if (type === 'Ücretli') {
+        employee.annualLeaveUsed = Math.round(((employee.annualLeaveUsed || 0) + calculatedDays) * 100) / 100;
+        await employee.save();
+      }
+      await markShiftsAsOffForApprovedVacation(vacation);
     }
 
-    await markShiftsAsOffForApprovedVacation(vacation);
+    await recordAuditLog({
+      company,
+      reqAuth: req.auth,
+      actionType: 'VACATION_CREATED',
+      targetName: `${employee.firstName} ${employee.lastName}`,
+      summary: `${employee.firstName} ${employee.lastName} için ${calculatedDays} günlük ${type} İzin tanımlandı (${isOwner ? 'Onaylandı' : 'İşletme Sahibi Nihai Onayında'}).`
+    });
 
     return res.status(201).json({
-      message: 'İzin kaydı başarıyla tanımlandı.',
+      message: isOwner
+        ? 'İzin kaydı başarıyla tanımlandı ve onaylandı.'
+        : 'İzin kaydı Şube Müdürü ön onayıyla oluşturuldu ve İşletme Sahibinin nihai onayına iletildi.',
       vacation,
       annualLeaveUsed: employee.annualLeaveUsed,
       annualLeaveRemaining: Math.max(0, (employee.annualLeaveTotal ?? 14) - employee.annualLeaveUsed)
@@ -202,11 +223,11 @@ router.post('/', requireAuth, requireModerator, async (req, res) => {
   }
 });
 
-// PATCH /api/vacations/:id/status — Moderator approves or rejects an Employee's PENDING vacation request
+// PATCH /api/vacations/:id/status — Two-Step Approval: Branch Manager sets PRE_APPROVED; Owner sets final APPROVED/REJECTED
 router.patch('/:id/status', requireAuth, requireModerator, async (req, res) => {
   try {
     const { status, moderatorNote } = req.body;
-    if (!['APPROVED', 'REJECTED'].includes(status)) {
+    if (!['APPROVED', 'PRE_APPROVED', 'REJECTED'].includes(status)) {
       return res.status(400).json({ message: 'Geçersiz onay durumu.' });
     }
 
@@ -215,18 +236,22 @@ router.patch('/:id/status', requireAuth, requireModerator, async (req, res) => {
       return res.status(404).json({ message: 'İzin talebi bulunamadı.' });
     }
 
-    const company = await verifyCompanyOwnership(req.auth.id, vacation.companyId);
+    const company = await verifyCompanyOwnership(req.auth, vacation.companyId);
     if (!company) {
       return res.status(403).json({ message: 'Yetkisiz işlem.' });
     }
 
+    const isOwner = req.auth.role === 'MODERATOR';
+    // If Branch Manager clicks Approve, convert to PRE_APPROVED so Owner still gives the final lock-in approval!
+    const targetStatus = !isOwner && status === 'APPROVED' ? 'PRE_APPROVED' : status;
+
     const prevStatus = vacation.status;
     const employee = await Employee.findById(vacation.employeeId);
 
-    if (prevStatus !== 'APPROVED' && status === 'APPROVED' && vacation.type === 'Ücretli' && employee) {
+    if (prevStatus !== 'APPROVED' && targetStatus === 'APPROVED' && vacation.type === 'Ücretli' && employee) {
       employee.annualLeaveUsed = Math.round(((employee.annualLeaveUsed || 0) + (vacation.daysCount || 1)) * 100) / 100;
       await employee.save();
-    } else if (prevStatus === 'APPROVED' && status === 'REJECTED' && vacation.type === 'Ücretli' && employee) {
+    } else if (prevStatus === 'APPROVED' && targetStatus === 'REJECTED' && vacation.type === 'Ücretli' && employee) {
       employee.annualLeaveUsed = Math.max(
         0,
         Math.round(((employee.annualLeaveUsed || 0) - (vacation.daysCount || 1)) * 100) / 100
@@ -234,17 +259,62 @@ router.patch('/:id/status', requireAuth, requireModerator, async (req, res) => {
       await employee.save();
     }
 
-    vacation.status = status;
-    vacation.moderatorNote = moderatorNote || '';
-    vacation.decidedAt = new Date();
+    vacation.status = targetStatus;
+    vacation.moderatorNote = moderatorNote || vacation.moderatorNote || '';
+    if (targetStatus === 'PRE_APPROVED') {
+      vacation.preApprovedBy = req.auth.actorName || 'Şube Müdürü';
+      vacation.preApprovedAt = new Date();
+    } else {
+      vacation.decidedAt = new Date();
+    }
     await vacation.save();
 
-    if (status === 'APPROVED') {
+    if (targetStatus === 'APPROVED') {
       await markShiftsAsOffForApprovedVacation(vacation);
     }
 
+    // Send email notification to the employee
+    if (employee?.email) {
+      try {
+        await sendVacationDecisionEmail({
+          toEmail: employee.email,
+          employeeName: `${employee.firstName} ${employee.lastName}`,
+          companyName: company.name,
+          vacationType: vacation.type,
+          startDate: vacation.startDate,
+          endDate: vacation.endDate,
+          status: targetStatus,
+          moderatorNote: vacation.moderatorNote
+        });
+      } catch (_) {}
+    }
+
+    await recordAuditLog({
+      company,
+      reqAuth: req.auth,
+      actionType:
+        targetStatus === 'APPROVED'
+          ? 'VACATION_APPROVED'
+          : targetStatus === 'PRE_APPROVED'
+          ? 'VACATION_PRE_APPROVED'
+          : 'VACATION_REJECTED',
+      targetName: employee ? `${employee.firstName} ${employee.lastName}` : 'Personel',
+      summary: `${employee ? `${employee.firstName} ${employee.lastName}` : 'Personel'} izin talebi (${vacation.type}) ${
+        targetStatus === 'APPROVED'
+          ? 'nihai olarak onaylandı'
+          : targetStatus === 'PRE_APPROVED'
+          ? 'Şube Müdürü tarafından ön onaylandı'
+          : 'reddedildi'
+      }.`
+    });
+
     return res.json({
-      message: status === 'APPROVED' ? 'İzin talebi onaylandı.' : 'İzin talebi reddedildi.',
+      message:
+        targetStatus === 'APPROVED'
+          ? 'İzin talebi nihai olarak onaylandı ve personele e-posta gönderildi.'
+          : targetStatus === 'PRE_APPROVED'
+          ? 'Şube Müdürü ön onayı verildi. İşletme Sahibinin nihai onayı bekleniyor.'
+          : 'İzin talebi reddedildi.',
       vacation,
       annualLeaveUsed: employee?.annualLeaveUsed ?? 0
     });
@@ -262,7 +332,7 @@ router.delete('/:id', requireAuth, requireModerator, async (req, res) => {
       return res.status(404).json({ message: 'İzin kaydı bulunamadı.' });
     }
 
-    const company = await verifyCompanyOwnership(req.auth.id, vacation.companyId);
+    const company = await verifyCompanyOwnership(req.auth, vacation.companyId);
     if (!company) {
       return res.status(403).json({ message: 'Yetkisiz işlem.' });
     }
@@ -277,6 +347,14 @@ router.delete('/:id', requireAuth, requireModerator, async (req, res) => {
     }
 
     await vacation.deleteOne();
+
+    await recordAuditLog({
+      company,
+      reqAuth: req.auth,
+      actionType: 'VACATION_DELETED',
+      targetName: employee ? `${employee.firstName} ${employee.lastName}` : 'Personel',
+      summary: `${employee ? `${employee.firstName} ${employee.lastName}` : 'Personel'} için ${vacation.type} izin kaydı silindi.`
+    });
 
     return res.json({
       message: 'İzin kaydı silindi ve yıllık izin bakiyesi güncellendi.',

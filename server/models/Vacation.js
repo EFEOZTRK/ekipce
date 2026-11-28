@@ -3,7 +3,11 @@ const mongoose = require('mongoose');
 const vacationSchema = new mongoose.Schema({
   employeeId: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', required: true },
   companyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Company', required: true },
-  type: { type: String, enum: ['Ücretli', 'Ücretsiz'], required: true },
+  type: {
+    type: String,
+    enum: ['Ücretli', 'Ücretsiz', 'Mazeret', 'Raporlu'],
+    required: true
+  },
   durationType: { type: String, enum: ['Tam Gün', 'Saatlik'], required: true },
   startDate: { type: Date, required: true },
   endDate: { type: Date, required: true },
@@ -11,17 +15,20 @@ const vacationSchema = new mongoose.Schema({
   hoursCount: { type: Number, default: 0 },
   description: { type: String, default: '' },
 
-  // Two-way workflow: Moderator direct assignment ('APPROVED') vs Employee request ('PENDING' -> 'APPROVED'|'REJECTED')
+  // Two-step approval workflow:
+  // PENDING -> PRE_APPROVED (by Şube Müdürü) -> APPROVED / REJECTED (by İşletme Sahibi)
   status: {
     type: String,
-    enum: ['PENDING', 'APPROVED', 'REJECTED'],
+    enum: ['PENDING', 'PRE_APPROVED', 'APPROVED', 'REJECTED'],
     default: 'APPROVED'
   },
   createdBy: {
     type: String,
-    enum: ['MODERATOR', 'EMPLOYEE'],
+    enum: ['MODERATOR', 'BRANCH_MANAGER', 'EMPLOYEE'],
     default: 'MODERATOR'
   },
+  preApprovedBy: { type: String, default: '' },
+  preApprovedAt: { type: Date, default: null },
   moderatorNote: { type: String, default: '' },
   decidedAt: { type: Date, default: null },
 

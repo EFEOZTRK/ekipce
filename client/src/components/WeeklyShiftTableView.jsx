@@ -5,7 +5,11 @@ import {
   Copy,
   Download,
   Save,
-  Lock
+  Lock,
+  CheckCircle2,
+  XCircle,
+  AlertCircle,
+  ArrowRightLeft
 } from 'lucide-react';
 import api from '../api';
 
@@ -21,7 +25,7 @@ const SHIFT_PRESETS = [
   },
   {
     id: 'STANDARD',
-    label: 'Standart',
+    label: 'Vardiya 1',
     startTime: '09:00',
     endTime: '18:00',
     isOffDay: false,
@@ -29,19 +33,19 @@ const SHIFT_PRESETS = [
     text: 'text-indigo-200'
   },
   {
-    id: 'MIDDLE',
-    label: 'Orta',
-    startTime: '12:00',
-    endTime: '20:00',
+    id: 'SHIFT2',
+    label: 'Vardiya 2',
+    startTime: '14:00',
+    endTime: '23:00',
     isOffDay: false,
     dot: 'bg-amber-400',
     text: 'text-amber-200'
   },
   {
     id: 'NIGHT',
-    label: 'Akşam',
+    label: 'Gece',
     startTime: '16:00',
-    endTime: '23:59',
+    endTime: '01:00',
     isOffDay: false,
     dot: 'bg-purple-400',
     text: 'text-purple-200'
@@ -96,7 +100,8 @@ function calcShiftHours(startTime, endTime, isOffDay) {
   if (isOffDay || !startTime || !endTime) return 0;
   const [sh, sm] = startTime.split(':').map(Number);
   const [eh, em] = endTime.split(':').map(Number);
-  const diff = eh * 60 + em - (sh * 60 + sm);
+  let diff = eh * 60 + em - (sh * 60 + sm);
+  if (diff <= 0) diff += 24 * 60; // overnight shift support
   return diff > 0 ? Math.round((diff / 60) * 10) / 10 : 0;
 }
 
@@ -142,7 +147,9 @@ function isDateInVacation(dateKey, vac) {
 export default function WeeklyShiftTableView({
   company,
   employees,
+  isOwner = true,
   onRefreshEmployees,
+  onRefreshCompanies,
   showNotice,
   initialWeekMonday
 }) {
@@ -152,15 +159,18 @@ export default function WeeklyShiftTableView({
   });
 
   const [weekMonday, setWeekMonday] = useState(() => getMondayOfDate(initialWeekMonday || new Date()));
-  const [activePreset, setActivePreset] = useState(SHIFT_PRESETS[1]); // Standart 09:00-18:00
+  const [activePreset, setActivePreset] = useState(SHIFT_PRESETS[1]); // Vardiya 1 09:00-18:00
   const [customStart, setCustomStart] = useState('10:00');
   const [customEnd, setCustomEnd] = useState('19:00');
 
   const [matrixDraft, setMatrixDraft] = useState({});
   const [approvedVacations, setApprovedVacations] = useState([]);
+  const [pendingApprovalCount, setPendingApprovalCount] = useState(0);
   const [loadingMatrix, setLoadingMatrix] = useState(false);
   const [savingMatrix, setSavingMatrix] = useState(false);
+  const [approvingWeek, setApprovingWeek] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [dragSource, setDragSource] = useState(null); // { type: 'PRESET', preset } | { type: 'CELL', empId, dateKey }
 
   const monthWeeks = useMemo(() => getWeeksOfMonth(selectedMonth), [selectedMonth]);
 
@@ -196,6 +206,7 @@ export default function WeeklyShiftTableView({
       const dbShifts = data.shifts || [];
       const dbVacations = data.approvedVacations || [];
       setApprovedVacations(dbVacations);
+      setPendingApprovalCount(data.pendingApprovalCount || 0);
 
       const shiftLookup = new Map();
       for (const s of dbShifts) {
@@ -217,7 +228,8 @@ export default function WeeklyShiftTableView({
               isOffDay: Boolean(existing.isOffDay),
               startTime: existing.startTime || defStart,
               endTime: existing.endTime || defEnd,
-              label: existing.label || (existing.isOffDay ? 'OFF' : 'Vardiya')
+              label: existing.label || (existing.isOffDay ? 'OFF' : 'Vardiya'),
+              approvalStatus: existing.approvalStatus || 'APPROVED'
             };
           } else {
             const isOff = !empFixedDays.includes(day.dateObj.getDay());
@@ -225,7 +237,8 @@ export default function WeeklyShiftTableView({
               isOffDay: isOff,
               startTime: defStart,
               endTime: defEnd,
-              label: isOff ? 'OFF' : 'Standart'
+              label: isOff ? 'OFF' : 'Standart',
+              approvalStatus: 'APPROVED'
             };
           }
         }
@@ -252,6 +265,37 @@ export default function WeeklyShiftTableView({
     [approvedVacations]
   );
 
+  // Check if an employee is transferred AWAY from their home branch on a given dateKey
+  const getTransferAwayOnDate = useCallback(
+    (emp, dateKey) => {
+      if (!emp?.branchTransfers?.length) return null;
+      const dayStart = new Date(`${dateKey}T00:00:00`);
+      const dayEnd = new Date(`${dateKey}T23:59:59.999`);
+      // If employee is a home employee here, check if they are transferred to a DIFFERENT branch on this day
+      if (!emp.isTransferredHere) {
+        return emp.branchTransfers.find(
+          (tr) =>
+            String(tr.toCompanyId) !== String(company?._id) &&
+            new Date(tr.startDate) <= dayEnd &&
+            new Date(tr.endDate) >= dayStart
+        );
+      }
+      return null;
+    },
+    [company]
+  );
+
+  const buildCellFromPreset = (preset) => {
+    const isCustom = preset.id === 'CUSTOM';
+    return {
+      isOffDay: preset.isOffDay,
+      startTime: isCustom ? customStart : preset.startTime,
+      endTime: isCustom ? customEnd : preset.endTime,
+      label: isCustom ? `${customStart}–${customEnd}` : preset.label,
+      approvalStatus: isOwner ? 'APPROVED' : 'PENDING_APPROVAL'
+    };
+  };
+
   const handleCellClick = (emp, dateKey) => {
     const vac = getEmployeeVacationOnDate(emp._id, dateKey);
     if (vac) {
@@ -262,14 +306,16 @@ export default function WeeklyShiftTableView({
       return;
     }
 
-    const isCustom = activePreset.id === 'CUSTOM';
-    const nextCell = {
-      isOffDay: activePreset.isOffDay,
-      startTime: isCustom ? customStart : activePreset.startTime,
-      endTime: isCustom ? customEnd : activePreset.endTime,
-      label: isCustom ? `${customStart}–${customEnd}` : activePreset.label
-    };
+    const transferAway = getTransferAwayOnDate(emp, dateKey);
+    if (transferAway) {
+      showNotice(
+        `${emp.firstName} ${emp.lastName} bu tarihte "${transferAway.toCompanyName}" şubesinde geçici görevli olduğu için buradan vardiya atanamaz.`,
+        'error'
+      );
+      return;
+    }
 
+    const nextCell = buildCellFromPreset(activePreset);
     setMatrixDraft((prev) => ({
       ...prev,
       [emp._id]: {
@@ -278,6 +324,51 @@ export default function WeeklyShiftTableView({
       }
     }));
     setHasUnsavedChanges(true);
+  };
+
+  const handleDropOnCell = (targetEmp, targetDateKey) => {
+    if (!dragSource) return;
+    const vac = getEmployeeVacationOnDate(targetEmp._id, targetDateKey);
+    const transferAway = getTransferAwayOnDate(targetEmp, targetDateKey);
+    if (vac || transferAway) {
+      setDragSource(null);
+      return;
+    }
+
+    if (dragSource.type === 'PRESET') {
+      const nextCell = buildCellFromPreset(dragSource.preset);
+      setMatrixDraft((prev) => ({
+        ...prev,
+        [targetEmp._id]: {
+          ...(prev[targetEmp._id] || {}),
+          [targetDateKey]: nextCell
+        }
+      }));
+      setHasUnsavedChanges(true);
+    } else if (dragSource.type === 'CELL') {
+      const { empId: srcEmpId, dateKey: srcDateKey } = dragSource;
+      if (srcEmpId === targetEmp._id && srcDateKey === targetDateKey) {
+        setDragSource(null);
+        return;
+      }
+      const srcCell = matrixDraft[srcEmpId]?.[srcDateKey];
+      const dstCell = matrixDraft[targetEmp._id]?.[targetDateKey];
+      if (srcCell && dstCell) {
+        setMatrixDraft((prev) => ({
+          ...prev,
+          [srcEmpId]: {
+            ...(prev[srcEmpId] || {}),
+            [srcDateKey]: { ...dstCell }
+          },
+          [targetEmp._id]: {
+            ...(prev[targetEmp._id] || {}),
+            [targetDateKey]: { ...srcCell }
+          }
+        }));
+        setHasUnsavedChanges(true);
+      }
+    }
+    setDragSource(null);
   };
 
   const handleSaveMatrix = async () => {
@@ -289,7 +380,8 @@ export default function WeeklyShiftTableView({
         const empRow = matrixDraft[emp._id] || {};
         for (const day of weekDays) {
           const vac = getEmployeeVacationOnDate(emp._id, day.dateKey);
-          if (vac) continue;
+          const transferAway = getTransferAwayOnDate(emp, day.dateKey);
+          if (vac || transferAway) continue;
           const cell = empRow[day.dateKey];
           if (cell) {
             entries.push({
@@ -311,11 +403,32 @@ export default function WeeklyShiftTableView({
       showNotice(data.message);
       setHasUnsavedChanges(false);
       if (onRefreshEmployees) onRefreshEmployees(true);
+      if (onRefreshCompanies) onRefreshCompanies();
       fetchWeekMatrix();
     } catch (err) {
       showNotice(err.response?.data?.message || 'Tablo kaydedilemedi.', 'error');
     } finally {
       setSavingMatrix(false);
+    }
+  };
+
+  const handleOwnerApproveOrRejectWeek = async (decision) => {
+    if (!company?._id || !weekDays.length) return;
+    setApprovingWeek(true);
+    try {
+      const { data } = await api.post('/shifts/approve-week', {
+        companyId: company._id,
+        startDate: weekDays[0].dateKey,
+        endDate: weekDays[6].dateKey,
+        decision
+      });
+      showNotice(data.message);
+      fetchWeekMatrix();
+      if (onRefreshCompanies) onRefreshCompanies();
+    } catch (err) {
+      showNotice(err.response?.data?.message || 'Onay işlemi tamamlanamadı.', 'error');
+    } finally {
+      setApprovingWeek(false);
     }
   };
 
@@ -328,6 +441,7 @@ export default function WeeklyShiftTableView({
       });
       showNotice(data.message);
       fetchWeekMatrix();
+      if (onRefreshCompanies) onRefreshCompanies();
     } catch (err) {
       showNotice(err.response?.data?.message || 'Geçen hafta kopyalanamadı.', 'error');
     }
@@ -343,7 +457,9 @@ export default function WeeklyShiftTableView({
       const empRow = matrixDraft[emp._id] || {};
       const dayCells = weekDays.map((day) => {
         const vac = getEmployeeVacationOnDate(emp._id, day.dateKey);
-        if (vac) return `"İZİNLİ"`;
+        if (vac) return `"İZİNLİ (${vac.type})"`;
+        const trAway = getTransferAwayOnDate(emp, day.dateKey);
+        if (trAway) return `"GÖREVLİ (${trAway.toCompanyName})"`;
         const cell = empRow[day.dateKey];
         if (!cell || cell.isOffDay) return '"OFF"';
         return `"${cell.startTime} - ${cell.endTime}"`;
@@ -363,6 +479,48 @@ export default function WeeklyShiftTableView({
 
   return (
     <div className="space-y-3.5 sm:space-y-4">
+      {/* Owner Approval Banner when Branch Manager submitted shift changes */}
+      {pendingApprovalCount > 0 && (
+        <div className="bg-red-500/15 border border-red-500/40 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+            <div className="text-xs">
+              <div className="font-bold text-white">
+                🔴 Şube Müdürü Vardiya Değişikliği Onay Bekliyor ({pendingApprovalCount} hücre)
+              </div>
+              <p className="text-red-200 mt-0.5">
+                {isOwner
+                  ? 'Şube Müdürü bu haftanın vardiya planında değişiklik yaptı. Onayladığınızda vardiya kesinleşir ve personellere e-posta bildirimi gönderilir.'
+                  : 'Yaptığınız vardiya değişiklikleri İşletme Sahibinin nihai onayını bekliyor.'}
+              </p>
+            </div>
+          </div>
+
+          {isOwner && (
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={approvingWeek}
+                onClick={() => handleOwnerApproveOrRejectWeek('APPROVED')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow transition"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Değişiklikleri Onayla</span>
+              </button>
+              <button
+                type="button"
+                disabled={approvingWeek}
+                onClick={() => handleOwnerApproveOrRejectWeek('REJECTED')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-red-600/30 hover:bg-red-600/50 border border-red-500/40 text-red-200 text-xs font-semibold transition"
+              >
+                <XCircle className="w-4 h-4" />
+                <span>Reddet</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 1. Compact Header & Week Bar */}
       <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
         <div>
@@ -370,12 +528,11 @@ export default function WeeklyShiftTableView({
             {company?.name} HAFTALIK SHİFT TABLOSU
           </h1>
           <p className="text-[11px] sm:text-xs text-gray-400">
-            Bir vardiya seçip tablodaki gün kutucuklarına dokunarak atama yapabilirsiniz.
+            Üstteki vardiyaları gün kutucuklarına <strong>tıklayarak</strong> veya <strong>sürükleyip bırakarak</strong> atayabilirsiniz. İki hücreyi birbirinin üzerine sürükleyerek yer değiştirebilirsiniz.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Month & Week Selector */}
           <input
             type="month"
             value={selectedMonth}
@@ -419,7 +576,11 @@ export default function WeeklyShiftTableView({
             }`}
           >
             <Save className="w-3.5 h-3.5" />
-            {savingMatrix ? 'Kaydediliyor...' : 'Kaydet'}
+            {savingMatrix
+              ? 'Kaydediliyor...'
+              : isOwner
+              ? 'Kaydet ve Onayla'
+              : 'Onaya Gönder'}
           </button>
         </div>
       </div>
@@ -445,18 +606,23 @@ export default function WeeklyShiftTableView({
         })}
       </div>
 
-      {/* 2. Slim Shift Selector Bar */}
+      {/* 2. Slim Shift Selector Bar (Draggable Presets!) */}
       <div className="bg-discord-sidebar border border-gray-800 rounded-xl p-3 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5">
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
-          <span className="text-xs font-semibold text-gray-400 mr-1 shrink-0">Vardiya:</span>
+          <span className="text-xs font-semibold text-gray-400 mr-1 shrink-0">
+            Vardiya (Tıkla veya Sürükle):
+          </span>
           {SHIFT_PRESETS.map((preset) => {
             const active = activePreset.id === preset.id;
             return (
               <button
                 key={preset.id}
                 type="button"
+                draggable
+                onDragStart={() => setDragSource({ type: 'PRESET', preset })}
+                onDragEnd={() => setDragSource(null)}
                 onClick={() => setActivePreset(preset)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border shrink-0 transition ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border shrink-0 cursor-grab active:cursor-grabbing transition ${
                   active
                     ? 'bg-discord-active border-indigo-400 text-white shadow-sm'
                     : 'bg-discord-card border-gray-800 text-gray-400 hover:text-gray-200'
@@ -522,19 +688,19 @@ export default function WeeklyShiftTableView({
         </div>
       </div>
 
-      {/* 3. Clean Spreadsheet-Style Table with Sticky Left PERSONEL Column for Mobile Swiping */}
+      {/* 3. Clean Spreadsheet-Style Table with Sticky Left PERSONEL Column */}
       <div className="bg-discord-sidebar border border-gray-800 rounded-2xl overflow-hidden shadow-xl">
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-sm">
             <thead>
               <tr className="bg-discord-card border-b-2 border-indigo-500/40">
-                <th className="sticky left-0 z-10 bg-discord-card py-3 px-3.5 sm:px-5 text-left text-xs font-bold uppercase tracking-wider text-gray-300 border-r border-gray-800 min-w-[140px] sm:w-56 shadow-[2px_0_5px_rgba(0,0,0,0.25)]">
+                <th className="sticky left-0 z-10 bg-discord-card py-3 px-3.5 sm:px-5 text-left text-xs font-bold uppercase tracking-wider text-gray-300 border-r border-gray-800 min-w-[160px] sm:w-60 shadow-[2px_0_5px_rgba(0,0,0,0.25)]">
                   PERSONEL
                 </th>
                 {weekDays.map((day) => (
                   <th
                     key={day.dateKey}
-                    className={`py-2.5 sm:py-3 px-2.5 sm:px-3 text-center border-r last:border-r-0 border-gray-800 min-w-[104px] sm:min-w-[120px] ${
+                    className={`py-2.5 sm:py-3 px-2.5 sm:px-3 text-center border-r last:border-r-0 border-gray-800 min-w-[108px] sm:min-w-[124px] ${
                       day.isToday ? 'bg-indigo-500/10' : ''
                     }`}
                   >
@@ -574,7 +740,8 @@ export default function WeeklyShiftTableView({
 
                   for (const day of weekDays) {
                     const vac = getEmployeeVacationOnDate(emp._id, day.dateKey);
-                    if (vac) continue;
+                    const trAway = getTransferAwayOnDate(emp, day.dateKey);
+                    if (vac || trAway) continue;
                     const c = empRow[day.dateKey];
                     if (c && !c.isOffDay) {
                       workDaysCount++;
@@ -586,8 +753,18 @@ export default function WeeklyShiftTableView({
                     <tr key={emp._id} className="hover:bg-white/[0.02] transition">
                       {/* STICKY PERSONEL COLUMN ON MOBILE */}
                       <td className="sticky left-0 z-10 bg-discord-sidebar py-3 px-3.5 sm:px-5 border-r border-gray-800 shadow-[2px_0_5px_rgba(0,0,0,0.25)]">
-                        <div className="font-semibold text-white text-xs sm:text-sm truncate max-w-[130px] sm:max-w-none">
-                          {emp.firstName} {emp.lastName}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-semibold text-white text-xs sm:text-sm truncate max-w-[130px] sm:max-w-none">
+                            {emp.firstName} {emp.lastName}
+                          </span>
+                          {emp.isTransferredHere && (
+                            <span
+                              title={`Ana Şube: ${emp.homeCompanyName || 'Diğer Şube'}`}
+                              className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"
+                            >
+                              🔄 Geçici Görevli
+                            </span>
+                          )}
                         </div>
                         <div className="text-[10px] sm:text-[11px] text-gray-400 mt-0.5 flex flex-wrap items-center gap-1">
                           <span className="truncate max-w-[90px] sm:max-w-none">{emp.role}</span>
@@ -601,6 +778,7 @@ export default function WeeklyShiftTableView({
                       {/* 7 DAY CELLS */}
                       {weekDays.map((day) => {
                         const vac = getEmployeeVacationOnDate(emp._id, day.dateKey);
+                        const transferAway = getTransferAwayOnDate(emp, day.dateKey);
                         const cell = empRow[day.dateKey];
 
                         // 1. Approved Vacation (Locked)
@@ -611,7 +789,7 @@ export default function WeeklyShiftTableView({
                               onClick={() => handleCellClick(emp, day.dateKey)}
                               className="p-0 border-r last:border-r-0 border-gray-800 text-center bg-teal-500/10 cursor-not-allowed select-none"
                             >
-                              <div className="py-4 px-2 flex flex-col items-center justify-center">
+                              <div className="py-3.5 px-2 flex flex-col items-center justify-center">
                                 <span className="inline-flex items-center gap-1 text-xs font-bold text-teal-300">
                                   İZİNLİ
                                   <Lock className="w-3 h-3 opacity-70" />
@@ -622,42 +800,91 @@ export default function WeeklyShiftTableView({
                           );
                         }
 
-                        // 2. Weekly Off Day (OFF)
-                        if (!cell || cell.isOffDay) {
+                        // 2. Transferred Away to Another Branch on This Date (Locked)
+                        if (transferAway) {
                           return (
                             <td
                               key={day.dateKey}
                               onClick={() => handleCellClick(emp, day.dateKey)}
-                              className="p-0 border-r last:border-r-0 border-gray-800 text-center cursor-pointer hover:bg-gray-800/50 transition select-none"
+                              className="p-0 border-r last:border-r-0 border-gray-800 text-center bg-indigo-500/10 cursor-not-allowed select-none"
                             >
-                              <div className="py-4 px-2">
-                                <span className="text-xs font-semibold text-gray-500">OFF</span>
+                              <div className="py-3 px-1.5 flex flex-col items-center justify-center">
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-300">
+                                  <ArrowRightLeft className="w-3 h-3" />
+                                  BAŞKA ŞUBEDE
+                                </span>
+                                <span className="text-[10px] text-indigo-400/90 truncate max-w-[100px]">
+                                  {transferAway.toCompanyName}
+                                </span>
                               </div>
                             </td>
                           );
                         }
 
-                        // 3. Working Shift Hours (Clean & Crisp)
+                        const isPendingCell = cell?.approvalStatus === 'PENDING_APPROVAL';
+
+                        // 3. Weekly Off Day (OFF)
+                        if (!cell || cell.isOffDay) {
+                          return (
+                            <td
+                              key={day.dateKey}
+                              draggable
+                              onDragStart={() =>
+                                setDragSource({ type: 'CELL', empId: emp._id, dateKey: day.dateKey })
+                              }
+                              onDragOver={(e) => e.preventDefault()}
+                              onDrop={() => handleDropOnCell(emp, day.dateKey)}
+                              onClick={() => handleCellClick(emp, day.dateKey)}
+                              className={`p-0 border-r last:border-r-0 border-gray-800 text-center cursor-pointer hover:bg-gray-800/50 transition select-none ${
+                                isPendingCell ? 'bg-amber-500/5' : ''
+                              }`}
+                            >
+                              <div className="py-4 px-2">
+                                <span className="text-xs font-semibold text-gray-500">OFF</span>
+                                {isPendingCell && (
+                                  <div className="text-[9px] text-amber-400 font-semibold mt-0.5">
+                                    Onay Bekliyor
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                          );
+                        }
+
+                        // 4. Working Shift Hours
                         const startH = Number((cell.startTime || '09:00').split(':')[0]);
                         const timeColor =
                           startH < 9
                             ? 'text-sky-300'
                             : startH >= 15
                             ? 'text-purple-300'
-                            : startH >= 11
+                            : startH >= 12
                             ? 'text-amber-300'
                             : 'text-gray-100';
 
                         return (
                           <td
                             key={day.dateKey}
+                            draggable
+                            onDragStart={() =>
+                              setDragSource({ type: 'CELL', empId: emp._id, dateKey: day.dateKey })
+                            }
+                            onDragOver={(e) => e.preventDefault()}
+                            onDrop={() => handleDropOnCell(emp, day.dateKey)}
                             onClick={() => handleCellClick(emp, day.dateKey)}
-                            className="p-0 border-r last:border-r-0 border-gray-800 text-center cursor-pointer hover:bg-indigo-500/10 transition select-none"
+                            className={`p-0 border-r last:border-r-0 border-gray-800 text-center cursor-pointer hover:bg-indigo-500/10 transition select-none ${
+                              isPendingCell ? 'bg-amber-500/10' : ''
+                            }`}
                           >
-                            <div className="py-4 px-2">
+                            <div className="py-3.5 px-2">
                               <div className={`font-mono font-semibold text-xs ${timeColor}`}>
                                 {cell.startTime} – {cell.endTime}
                               </div>
+                              {isPendingCell && (
+                                <div className="text-[9px] text-amber-400 font-semibold mt-0.5">
+                                  Onay Bekliyor
+                                </div>
+                              )}
                             </div>
                           </td>
                         );

@@ -29,6 +29,8 @@ const attendanceRoutes = require('./routes/attendance');
 const billingRoutes = require('./routes/billing');
 const shiftRoutes = require('./routes/shifts');
 const announcementRoutes = require('./routes/announcements');
+const auditLogRoutes = require('./routes/auditLogs');
+const { startBackgroundScheduler } = require('./utils/scheduler');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -76,6 +78,7 @@ app.use('/api/attendance', attendanceRoutes);
 app.use('/api/billing', billingRoutes);
 app.use('/api/shifts', shiftRoutes);
 app.use('/api/announcements', announcementRoutes);
+app.use('/api/audit-logs', auditLogRoutes);
 
 // Optional Full-Stack Single-Server Static Hosting:
 // If SERVE_STATIC=true (or in production when client/dist exists alongside server),
@@ -113,6 +116,7 @@ async function startServer() {
 
     app.listen(PORT, () => {
       console.log(`🚀 QR Personel Takip API çalışıyor: http://localhost:${PORT}`);
+      startBackgroundScheduler();
     });
   } catch (err) {
     console.error('❌ MongoDB bağlantı hatası:', err.message);

@@ -8,7 +8,7 @@ import PublicKioskPage from './pages/PublicKioskPage';
 import EmployeePortalPage from './pages/EmployeePortalPage';
 
 export default function App() {
-  const [session, setSession] = useState(null); // { role: 'MODERATOR'|'EMPLOYEE', user?, employee?, billingEnabled? }
+  const [session, setSession] = useState(null); // { role: 'MODERATOR'|'EMPLOYEE', isOwner?, isBranchManager?, user?, employee? }
   const [loading, setLoading] = useState(true);
   const location = useLocation();
 
@@ -50,11 +50,15 @@ export default function App() {
       <div className="min-h-screen bg-discord-darkest flex items-center justify-center text-gray-300">
         <div className="flex flex-col items-center gap-3">
           <div className="w-10 h-10 border-4 border-discord-blurple border-t-transparent rounded-full animate-spin" />
-          <span className="text-sm font-medium tracking-wide text-gray-400">QR Personel Takip Yükleniyor...</span>
+          <span className="text-sm font-medium tracking-wide text-gray-400">ekipçe Yükleniyor...</span>
         </div>
       </div>
     );
   }
+
+  const canAccessManagementPanel =
+    session?.role === 'MODERATOR' ||
+    Boolean(session?.isBranchManager || session?.employee?.isBranchManager);
 
   return (
     <Routes>
@@ -80,7 +84,7 @@ export default function App() {
         path="/scan"
         element={
           session?.role === 'EMPLOYEE' ? (
-            <EmployeePortalPage session={session} onLogout={handleLogout} />
+            <EmployeePortalPage session={session} onLogout={handleLogout} onRefreshSession={fetchSession} />
           ) : (
             <AuthPage
               onAuthSuccess={setSession}
@@ -96,7 +100,7 @@ export default function App() {
         path="/m"
         element={
           session?.role === 'EMPLOYEE' ? (
-            <EmployeePortalPage session={session} onLogout={handleLogout} />
+            <EmployeePortalPage session={session} onLogout={handleLogout} onRefreshSession={fetchSession} />
           ) : (
             <Navigate to="/login" replace />
           )
@@ -117,11 +121,11 @@ export default function App() {
         }
       />
 
-      {/* Moderator Dashboard */}
+      {/* Moderator & Branch Manager (Şube Müdürü) Management Dashboard */}
       <Route
         path="/panel/*"
         element={
-          session?.role === 'MODERATOR' ? (
+          canAccessManagementPanel ? (
             <ModeratorDashboard session={session} onLogout={handleLogout} onRefreshSession={fetchSession} />
           ) : (
             <Navigate to="/login" replace />
@@ -145,4 +149,3 @@ export default function App() {
     </Routes>
   );
 }
-

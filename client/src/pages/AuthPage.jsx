@@ -1,7 +1,18 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { QrCode, ShieldCheck, Building2, Mail, Lock, User, ArrowRight, RefreshCw, KeyRound } from 'lucide-react';
+import {
+  ShieldCheck,
+  Building2,
+  Mail,
+  Lock,
+  User,
+  ArrowRight,
+  RefreshCw,
+  KeyRound,
+  Fingerprint
+} from 'lucide-react';
 import api, { saveAuthToken } from '../api';
+import { verifyDevicePasskey } from '../utils/webauthn';
 
 export default function AuthPage({ onAuthSuccess, redirectAfter, defaultTab = 'ALL' }) {
   const navigate = useNavigate();
@@ -14,12 +25,27 @@ export default function AuthPage({ onAuthSuccess, redirectAfter, defaultTab = 'A
   const [name, setName] = useState('');
   const [companyName, setCompanyName] = useState('');
 
+  // Passkey (FaceID / Fingerprint) verification state when an employee has a bound device
+  const [passkeyChallenge, setPasskeyChallenge] = useState(null); // { expectedCredentialId, deviceName, message }
+  const [verifyingPasskey, setVerifyingPasskey] = useState(false);
+
   // Feedback states
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [unverifiedEmail, setUnverifiedEmail] = useState('');
   const [resendingVerify, setResendingVerify] = useState(false);
+
+  const completeLoginSuccess = (data) => {
+    saveAuthToken(data.token);
+    onAuthSuccess(data);
+
+    if (redirectAfter) {
+      navigate(redirectAfter, { replace: true });
+    } else {
+      navigate(data.role === 'MODERATOR' ? '/panel' : '/m', { replace: true });
+    }
+  };
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -35,14 +61,18 @@ export default function AuthPage({ onAuthSuccess, redirectAfter, defaultTab = 'A
         loginType: loginRole === 'ALL' ? undefined : loginRole
       });
 
-      saveAuthToken(data.token);
-      onAuthSuccess(data);
-
-      if (redirectAfter) {
-        navigate(redirectAfter, { replace: true });
-      } else {
-        navigate(data.role === 'MODERATOR' ? '/panel' : '/m', { replace: true });
+      // If this employee account has a bound Passkey (FaceID / Fingerprint), require biometric verification
+      if (data.requiresPasskey) {
+        setPasskeyChallenge({
+          expectedCredentialId: data.expectedCredentialId,
+          deviceName: data.deviceName || 'Kayıtlı Telefon',
+          message: data.message
+        });
+        setLoading(false);
+        return;
       }
+
+      completeLoginSuccess(data);
     } catch (err) {
       const resData = err.response?.data;
       if (resData?.code === 'EMAIL_NOT_VERIFIED') {
@@ -51,6 +81,31 @@ export default function AuthPage({ onAuthSuccess, redirectAfter, defaultTab = 'A
       setError(resData?.message || 'Giriş yapılamadı. Lütfen bilgilerinizi kontrol edin.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleVerifyPasskeyLogin = async () => {
+    if (!passkeyChallenge) return;
+    setVerifyingPasskey(true);
+    setError('');
+
+    try {
+      const credentialId = await verifyDevicePasskey(passkeyChallenge.expectedCredentialId);
+      const { data } = await api.post('/auth/login', {
+        identifier,
+        password,
+        loginType: loginRole === 'ALL' ? undefined : loginRole,
+        passkeyCredentialId: credentialId
+      });
+      completeLoginSuccess(data);
+    } catch (err) {
+      setError(
+        err.response?.data?.message ||
+          err.message ||
+          'Parmak İzi / FaceID doğrulaması başarısız oldu. Bu hesap başka bir cihaza tanımlı olabilir.'
+      );
+    } finally {
+      setVerifyingPasskey(false);
     }
   };
 
@@ -139,6 +194,7 @@ export default function AuthPage({ onAuthSuccess, redirectAfter, defaultTab = 'A
             type="button"
             onClick={() => {
               setMode('LOGIN');
+              setPasskeyChallenge(null);
               setError('');
             }}
             className={`py-2 text-xs font-semibold rounded-lg transition ${
@@ -153,6 +209,7 @@ export default function AuthPage({ onAuthSuccess, redirectAfter, defaultTab = 'A
             type="button"
             onClick={() => {
               setMode('REGISTER');
+              setPasskeyChallenge(null);
               setError('');
               setSuccessMsg('');
             }}
@@ -199,7 +256,44 @@ export default function AuthPage({ onAuthSuccess, redirectAfter, defaultTab = 'A
             </div>
           )}
 
-          {mode === 'LOGIN' && (
+          {/* Biometric Passkey Step during Login */}
+          {mode === 'LOGIN' && passkeyChallenge && (
+            <div className="space-y-4 py-2">
+              <div className="p-4 rounded-2xl bg-indigo-500/10 border border-indigo-500/30 text-center space-y-2.5">
+                <div className="w-12 h-12 rounded-2xl bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 flex items-center justify-center mx-auto">
+                  <Fingerprint className="w-7 h-7" />
+                </div>
+                <h3 className="text-sm font-bold text-white">Parmak İzi / FaceID Doğrulaması</h3>
+                <p className="text-xs text-gray-300 leading-relaxed">
+                  {passkeyChallenge.message ||
+                    'Başkasının sizin yerinize giriş yapmasını önlemek için kayıtlı cihazınızın Parmak İzi veya FaceID doğrulamasını tamamlayın.'}
+                </p>
+                <div className="text-[11px] text-indigo-300 font-medium">
+                  Kayıtlı Cihaz: <strong>{passkeyChallenge.deviceName}</strong>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleVerifyPasskeyLogin}
+                disabled={verifyingPasskey}
+                className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold py-3 rounded-xl text-sm flex items-center justify-center gap-2 transition shadow-lg"
+              >
+                <Fingerprint className="w-4 h-4" />
+                {verifyingPasskey ? 'Doğrulanıyor...' : 'Parmak İzi / FaceID ile Doğrula'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPasskeyChallenge(null)}
+                className="w-full py-2 rounded-xl bg-gray-800 hover:bg-gray-700 text-xs text-gray-300 font-semibold transition"
+              >
+                Geri Dön
+              </button>
+            </div>
+          )}
+
+          {mode === 'LOGIN' && !passkeyChallenge && (
             <form onSubmit={handleLogin} className="space-y-4">
               {/* Role Filter Pill */}
               <div className="flex items-center justify-between text-xs text-gray-400 bg-discord-card px-3 py-2 rounded-lg border border-gray-800">
@@ -436,4 +530,3 @@ export default function AuthPage({ onAuthSuccess, redirectAfter, defaultTab = 'A
     </div>
   );
 }
-

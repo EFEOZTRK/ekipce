@@ -32,20 +32,33 @@ import {
   Check,
   Calendar,
   Megaphone,
-  Menu
+  Menu,
+  MapPin,
+  Fingerprint,
+  FileText,
+  ArrowRightLeft,
+  HelpCircle,
+  Printer,
+  LayoutDashboard,
+  Smartphone
 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import api, { getDisplayOrigin } from '../api';
 import WeeklyShiftTableView from '../components/WeeklyShiftTableView';
 import AnnouncementsView from '../components/AnnouncementsView';
+import AllBranchesOverview from '../components/AllBranchesOverview';
+import AuditLogsView from '../components/AuditLogsView';
 
 const NAV_ITEMS = [
+  { id: 'ALL_BRANCHES', label: 'Tüm Şubeler Özeti', icon: LayoutDashboard, ownerOnly: true },
   { id: 'LIVE_REPORT', label: 'Aktif Rapor', icon: Activity },
   { id: 'EMPLOYEES', label: 'Personel Yönetimi', icon: Users },
   { id: 'WEEKLY_SHIFTS', label: 'Haftalık Mesai', icon: Calendar },
   { id: 'ANNOUNCEMENTS', label: 'Duyurular', icon: Megaphone },
-  { id: 'MONTHLY', label: 'Aylık Özet', icon: CalendarRange },
+  { id: 'MONTHLY', label: 'Aylık Özet & Puantaj', icon: CalendarRange },
   { id: 'KIOSK', label: 'Kiosk Modu', icon: QrCode },
-  { id: 'SETTINGS', label: 'Ayarlar', icon: Settings }
+  { id: 'AUDIT_LOGS', label: 'İşlem Kayıtları', icon: FileText, ownerOnly: true },
+  { id: 'SETTINGS', label: 'Ayarlar & GPS', icon: Settings }
 ];
 
 const WORK_DAYS_LIST = [
@@ -91,7 +104,11 @@ function calcShiftHours(startTime, endTime, isOffDay) {
   return diff > 0 ? Math.round((diff / 60) * 10) / 10 : 0;
 }
 
-export default function ModeratorDashboard({ session, onLogout }) {
+export default function ModeratorDashboard({ session, onLogout, onRefreshSession }) {
+  const navigate = useNavigate();
+  const isOwner = session?.role === 'MODERATOR';
+  const isBranchManager = Boolean(session?.isBranchManager || session?.employee?.isBranchManager);
+
   const [companies, setCompanies] = useState([]);
   const [selectedCompany, setSelectedCompany] = useState(null);
   const [activeNav, setActiveNav] = useState('LIVE_REPORT');
@@ -101,6 +118,16 @@ export default function ModeratorDashboard({ session, onLogout }) {
   // Add Company Modal
   const [showAddCompany, setShowAddCompany] = useState(false);
   const [newCompanyName, setNewCompanyName] = useState('');
+
+  // Temporary Cross-Branch Transfer Form State (inside Özlük & Vardiya tab)
+  const [transferForm, setTransferForm] = useState({
+    toCompanyId: '',
+    startDate: new Date().toISOString().slice(0, 10),
+    endDate: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
+    note: ''
+  });
+  const [savingTransfer, setSavingTransfer] = useState(false);
+  const [resettingPasskey, setResettingPasskey] = useState(false);
 
   // Live Report State
   const [liveReport, setLiveReport] = useState(null);
@@ -177,8 +204,18 @@ export default function ModeratorDashboard({ session, onLogout }) {
     qrRotationSeconds: 30,
     scanCooldownSeconds: 60,
     allowOnlineRemoteCheckIn: true,
-    workDays: [1, 2, 3, 4, 5]
+    workDays: [1, 2, 3, 4, 5],
+    breakMinutes: 60,
+    clampEarlyCheckIn: true,
+    overtimeThresholdMinutes: 60,
+    enforceLateMakeup: true,
+    locationEnabled: false,
+    latitude: '',
+    longitude: '',
+    radiusMeters: 50,
+    addressLabel: ''
   });
+  const [capturingGps, setCapturingGps] = useState(false);
   const [billingInfo, setBillingInfo] = useState(null);
 
   const showNotice = (msg, type = 'success') => {
@@ -190,9 +227,13 @@ export default function ModeratorDashboard({ session, onLogout }) {
   const fetchCompanies = useCallback(async () => {
     try {
       const { data } = await api.get('/companies');
-      setCompanies(data.companies || []);
-      if (data.companies?.length) {
-        setSelectedCompany((prev) => prev || data.companies[0]);
+      const list = data.companies || [];
+      setCompanies(list);
+      if (list.length) {
+        setSelectedCompany((prev) => {
+          if (!prev) return list[0];
+          return list.find((c) => c._id === prev._id) || list[0];
+        });
       }
     } catch (_) {}
   }, []);
@@ -214,7 +255,16 @@ export default function ModeratorDashboard({ session, onLogout }) {
         qrRotationSeconds: selectedCompany.settings?.qrRotationSeconds ?? 30,
         scanCooldownSeconds: selectedCompany.settings?.scanCooldownSeconds ?? 60,
         allowOnlineRemoteCheckIn: selectedCompany.settings?.allowOnlineRemoteCheckIn !== false,
-        workDays: selectedCompany.settings?.workDays || [1, 2, 3, 4, 5]
+        workDays: selectedCompany.settings?.workDays || [1, 2, 3, 4, 5],
+        breakMinutes: selectedCompany.settings?.breakMinutes ?? 60,
+        clampEarlyCheckIn: selectedCompany.settings?.clampEarlyCheckIn !== false,
+        overtimeThresholdMinutes: selectedCompany.settings?.overtimeThresholdMinutes ?? 60,
+        enforceLateMakeup: selectedCompany.settings?.enforceLateMakeup !== false,
+        locationEnabled: Boolean(selectedCompany.location?.enabled),
+        latitude: selectedCompany.location?.latitude ?? '',
+        longitude: selectedCompany.location?.longitude ?? '',
+        radiusMeters: selectedCompany.location?.radiusMeters ?? 50,
+        addressLabel: selectedCompany.location?.addressLabel || ''
       });
       setNewEmp((prev) => ({
         ...prev,
@@ -598,6 +648,19 @@ export default function ModeratorDashboard({ session, onLogout }) {
     try {
       const { data } = await api.put(`/companies/${selectedCompany._id}`, {
         name: settingsForm.name,
+        location: {
+          enabled: Boolean(settingsForm.locationEnabled),
+          latitude:
+            settingsForm.latitude !== '' && settingsForm.latitude !== null
+              ? Number(settingsForm.latitude)
+              : null,
+          longitude:
+            settingsForm.longitude !== '' && settingsForm.longitude !== null
+              ? Number(settingsForm.longitude)
+              : null,
+          radiusMeters: Math.max(15, Number(settingsForm.radiusMeters || 50)),
+          addressLabel: settingsForm.addressLabel || ''
+        },
         settings: {
           shiftStartTime: settingsForm.shiftStartTime,
           shiftEndTime: settingsForm.shiftEndTime,
@@ -605,15 +668,110 @@ export default function ModeratorDashboard({ session, onLogout }) {
           qrRotationSeconds: Number(settingsForm.qrRotationSeconds),
           scanCooldownSeconds: Number(settingsForm.scanCooldownSeconds),
           allowOnlineRemoteCheckIn: settingsForm.allowOnlineRemoteCheckIn,
-          workDays: settingsForm.workDays
+          workDays: settingsForm.workDays,
+          breakMinutes: Number(settingsForm.breakMinutes ?? 60),
+          clampEarlyCheckIn: Boolean(settingsForm.clampEarlyCheckIn),
+          overtimeThresholdMinutes: Number(settingsForm.overtimeThresholdMinutes ?? 60),
+          enforceLateMakeup: Boolean(settingsForm.enforceLateMakeup)
         }
       });
       setSelectedCompany(data.company);
-      setCompanies((prev) => prev.map((c) => (c._id === data.company._id ? data.company : c)));
+      setCompanies((prev) => prev.map((c) => (c._id === data.company._id ? { ...c, ...data.company } : c)));
       showNotice(data.message);
     } catch (err) {
       showNotice(err.response?.data?.message || 'Ayarlar kaydedilemedi.', 'error');
     }
+  };
+
+  const handleCaptureWorkplaceGps = () => {
+    if (!navigator.geolocation) {
+      showNotice('Tarayıcınız GPS konum servisini desteklemiyor.', 'error');
+      return;
+    }
+    setCapturingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setSettingsForm((prev) => ({
+          ...prev,
+          locationEnabled: true,
+          latitude: Number(pos.coords.latitude.toFixed(6)),
+          longitude: Number(pos.coords.longitude.toFixed(6))
+        }));
+        setCapturingGps(false);
+        showNotice('Mevcut GPS koordinatlarınız alındı. Kaydetmek için Ayarları Kaydet butonuna tıklayın.');
+      },
+      (err) => {
+        setCapturingGps(false);
+        showNotice(`Konum alınamadı (${err.message}). Lütfen tarayıcıdan konum izni verin.`, 'error');
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  };
+
+  const handleCreateBranchTransfer = async (e) => {
+    e.preventDefault();
+    if (!selectedEmployee) return;
+    if (!transferForm.toCompanyId) {
+      showNotice('Lütfen personelin görevlendirileceği hedef şubeyi seçin.', 'error');
+      return;
+    }
+    setSavingTransfer(true);
+    try {
+      const { data } = await api.post(`/employees/${selectedEmployee._id}/branch-transfer`, transferForm);
+      setSelectedEmployee(data.employee);
+      showNotice(data.message);
+      fetchEmployees(true);
+    } catch (err) {
+      showNotice(err.response?.data?.message || 'Geçici görevlendirme kaydedilemedi.', 'error');
+    } finally {
+      setSavingTransfer(false);
+    }
+  };
+
+  const handleDeleteBranchTransfer = async (transferId) => {
+    if (!selectedEmployee) return;
+    try {
+      const { data } = await api.delete(`/employees/${selectedEmployee._id}/branch-transfer/${transferId}`);
+      setSelectedEmployee(data.employee);
+      showNotice(data.message);
+      fetchEmployees(true);
+    } catch (err) {
+      showNotice(err.response?.data?.message || 'Görevlendirme silinemedi.', 'error');
+    }
+  };
+
+  const handleResetEmployeePasskey = async () => {
+    if (!selectedEmployee) return;
+    setResettingPasskey(true);
+    try {
+      const { data } = await api.post(`/employees/${selectedEmployee._id}/reset-passkey`);
+      setSelectedEmployee(data.employee);
+      showNotice(data.message);
+      fetchEmployees(true);
+    } catch (err) {
+      showNotice(err.response?.data?.message || 'Cihaz kilidi sıfırlanamadı.', 'error');
+    } finally {
+      setResettingPasskey(false);
+    }
+  };
+
+  const handleToggleBranchManager = async (nextVal) => {
+    if (!selectedEmployee || !isOwner) return;
+    try {
+      const { data } = await api.put(`/employees/${selectedEmployee._id}`, {
+        ...selectedEmployee,
+        isBranchManager: nextVal
+      });
+      setSelectedEmployee(data.employee);
+      showNotice(data.message);
+      fetchEmployees(true);
+    } catch (err) {
+      showNotice(err.response?.data?.message || 'Şube Müdürü yetkisi güncellenemedi.', 'error');
+    }
+  };
+
+  const handlePrintMonthlyPdf = () => {
+    window.print();
   };
 
   const handleExportMonthlyCsv = () => {
@@ -623,11 +781,16 @@ export default function ModeratorDashboard({ session, onLogout }) {
       'Unvan',
       'Çalışma Düzeni',
       'Çalışılan Gün',
+      'Normal Mesai (Saat)',
+      'Fazla Mesai (>1s Saat)',
       'Toplam Fiili Saat',
-      'Geç Kalma (Gün)',
-      'Erken Çıkış (Gün)',
+      'Eksik Süre (Saat)',
+      'Geç Kalma (Gün / Dk)',
+      'Erken Çıkış (Gün / Dk)',
+      'Tatil / OFF Mesaisi (Gün)',
       'Ücretli İzin (Gün)',
       'Ücretsiz İzin (Gün)',
+      'Mazeret / Raporlu (Gün)',
       'Kalan Yıllık İzin'
     ];
     const csvRows = [
@@ -638,11 +801,16 @@ export default function ModeratorDashboard({ session, onLogout }) {
           `"${r.employee.role || ''}"`,
           `"${r.employee.scheduleType === 'DYNAMIC' ? 'Dinamik Vardiya' : 'Sabit Mesai'}"`,
           r.stats.workedDays,
+          r.stats.normalWorkedHours ?? r.stats.totalWorkedHours,
+          r.stats.overtimeHours ?? 0,
           r.stats.totalWorkedHours,
-          r.stats.lateDays,
-          r.stats.earlyLeaveDays,
+          r.stats.missingHours ?? 0,
+          `"${r.stats.lateDays} kez (${r.stats.totalLateMinutes || 0} dk)"`,
+          `"${r.stats.earlyLeaveDays} kez (${r.stats.totalEarlyLeaveMinutes || 0} dk)"`,
+          r.stats.holidayWorkedDays ?? 0,
           r.stats.paidLeaveDays,
           r.stats.unpaidLeaveDays,
+          (r.stats.mazeretLeaveDays || 0) + (r.stats.raporluDays || 0),
           r.employee.annualLeaveRemaining
         ].join(';')
       )
@@ -809,33 +977,51 @@ export default function ModeratorDashboard({ session, onLogout }) {
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        {/* 1. Leftmost Discord Server Rail (ekipçe Brand Logo + Multi-Company Switcher) */}
+        {/* 1. Leftmost Discord Server Rail (ekipçe Brand Logo -> All Branches Overview + Multi-Company Switcher with Red Notification Bubbles) */}
         <aside className="w-[68px] sm:w-[72px] bg-discord-rail flex flex-col items-center py-4 gap-3 border-r border-gray-800/80 shrink-0">
-          <div
-            title="ekipçe — Personel & Vardiya Yönetimi"
-            className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl overflow-hidden bg-white p-0.5 shadow-md border border-indigo-500/30 shrink-0"
+          <button
+            type="button"
+            onClick={() => {
+              if (isOwner) {
+                setActiveNav('ALL_BRANCHES');
+                setMobileMenuOpen(false);
+              }
+            }}
+            title={
+              isOwner
+                ? 'Tüm Şubeler Genel Bakış & Günlük Rapor Ayarları'
+                : 'ekipçe — Şube Yönetim Paneli'
+            }
+            className={`relative w-11 h-11 sm:w-12 sm:h-12 rounded-2xl overflow-hidden bg-white p-0.5 shadow-md border transition shrink-0 ${
+              activeNav === 'ALL_BRANCHES'
+                ? 'ring-2 ring-indigo-400 border-indigo-400'
+                : 'border-indigo-500/30 hover:scale-105'
+            }`}
           >
             <img src="/logo.jpg" alt="ekipçe" className="w-full h-full object-contain rounded-xl" />
-          </div>
+          </button>
           <div className="w-8 h-[2px] bg-gray-800 rounded-full" />
 
           {companies.map((comp) => {
-            const isSelected = selectedCompany?._id === comp._id;
+            const isSelected = selectedCompany?._id === comp._id && activeNav !== 'ALL_BRANCHES';
             const initials = comp.name
               .split(' ')
               .map((w) => w[0])
               .join('')
               .slice(0, 2)
               .toUpperCase();
+            const pendingTotal = comp.pendingCounts?.total || 0;
+
             return (
               <button
                 key={comp._id}
                 onClick={() => {
                   setSelectedCompany(comp);
                   setSelectedEmployee(null);
+                  if (activeNav === 'ALL_BRANCHES') setActiveNav('LIVE_REPORT');
                   setMobileMenuOpen(false);
                 }}
-                title={comp.name}
+                title={`${comp.name}${pendingTotal > 0 ? ` (${pendingTotal} Bekleyen Bildirim)` : ''}`}
                 className={`relative group w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center font-bold text-sm transition-all ${
                   isSelected
                     ? 'rounded-2xl bg-discord-blurple text-white shadow-lg shadow-indigo-500/30'
@@ -846,20 +1032,27 @@ export default function ModeratorDashboard({ session, onLogout }) {
                   <span className="absolute -left-3 w-1.5 h-8 bg-white rounded-r-full" />
                 )}
                 {initials}
+                {pendingTotal > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-extrabold flex items-center justify-center border-2 border-discord-rail shadow">
+                    {pendingTotal}
+                  </span>
+                )}
               </button>
             );
           })}
 
-          <button
-            onClick={() => {
-              setMobileMenuOpen(false);
-              setShowAddCompany(true);
-            }}
-            title="Yeni Şirket Ekle"
-            className="w-11 h-11 sm:w-12 sm:h-12 rounded-3xl hover:rounded-2xl bg-discord-main hover:bg-emerald-600 text-emerald-400 hover:text-white flex items-center justify-center transition-all"
-          >
-            <Plus className="w-6 h-6" />
-          </button>
+          {isOwner && (
+            <button
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setShowAddCompany(true);
+              }}
+              title="Yeni Şube / Şirket Ekle"
+              className="w-11 h-11 sm:w-12 sm:h-12 rounded-3xl hover:rounded-2xl bg-discord-main hover:bg-emerald-600 text-emerald-400 hover:text-white flex items-center justify-center transition-all"
+            >
+              <Plus className="w-6 h-6" />
+            </button>
+          )}
         </aside>
 
         {/* 2. Secondary Vertical Navigation Bar */}
@@ -872,7 +1065,7 @@ export default function ModeratorDashboard({ session, onLogout }) {
               </h2>
               <div className="flex items-center gap-1.5">
                 <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400">
-                  Ücretsiz
+                  {isOwner ? 'Ana Yönetici' : 'Şube Müdürü'}
                 </span>
                 <button
                   type="button"
@@ -886,10 +1079,18 @@ export default function ModeratorDashboard({ session, onLogout }) {
 
             {/* Nav Links */}
             <nav className="p-2.5 space-y-1">
-              {NAV_ITEMS.map((item) => {
+              {NAV_ITEMS.filter((item) => !item.ownerOnly || isOwner).map((item) => {
                 const Icon = item.icon;
                 const active = activeNav === item.id;
-                const badgeCount = item.id === 'EMPLOYEES' ? totalAlertBadges : 0;
+                const currentCompCounts =
+                  companies.find((c) => c._id === selectedCompany?._id)?.pendingCounts || {};
+                const empBadgeCount =
+                  item.id === 'EMPLOYEES'
+                    ? (empCounts.expiredInvites || 0) + (empCounts.pendingVacations || 0)
+                    : 0;
+                const shiftPendingCount =
+                  item.id === 'WEEKLY_SHIFTS' && isOwner ? currentCompCounts.pendingShifts || 0 : 0;
+
                 return (
                   <button
                     key={item.id}
@@ -907,30 +1108,55 @@ export default function ModeratorDashboard({ session, onLogout }) {
                       <Icon className={`w-4 h-4 ${active ? 'text-indigo-400' : 'text-gray-400'}`} />
                       <span>{item.label}</span>
                     </div>
-                    {badgeCount > 0 && (
+                    {empBadgeCount > 0 && (
                       <span
                         title="Bekleyen izin talebi veya süresi dolan davet var"
                         className="px-1.5 py-0.5 text-[10px] rounded-full bg-red-500 text-white font-bold"
                       >
-                        {badgeCount}
+                        {empBadgeCount}
+                      </span>
+                    )}
+                    {shiftPendingCount > 0 && (
+                      <span
+                        title="Şube Müdürünün gönderdiği vardiya değişiklikleri onay bekliyor"
+                        className="px-1.5 py-0.5 text-[10px] rounded-full bg-red-500 text-white font-bold animate-pulse"
+                      >
+                        Onay ({shiftPendingCount})
                       </span>
                     )}
                   </button>
                 );
               })}
+
+              {/* If logged in as a Branch Manager (Employee), provide quick button back to their personal /m portal */}
+              {!isOwner && isBranchManager && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/m')}
+                  className="w-full mt-3 flex items-center gap-2.5 px-3 py-2.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-300 text-xs font-semibold transition"
+                >
+                  <Smartphone className="w-4 h-4" />
+                  <span>Kişisel QR Portalıma Dön</span>
+                </button>
+              )}
             </nav>
           </div>
 
-          {/* Moderator Profile & UxonIs Footer */}
+          {/* Moderator / Branch Manager Profile & UxonIs Footer */}
           <div className="bg-discord-card border-t border-gray-800">
             <div className="p-3 flex items-center justify-between">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-8 h-8 rounded-full bg-discord-blurple flex items-center justify-center text-xs font-bold text-white shrink-0">
-                  {session?.user?.name?.[0]?.toUpperCase() || 'Y'}
+                  {(session?.user?.name || session?.employee?.firstName || 'Y')[0]?.toUpperCase()}
                 </div>
                 <div className="truncate">
-                  <div className="text-xs font-bold text-white truncate">{session?.user?.name}</div>
-                  <div className="text-[10px] text-gray-400 truncate">Yönetici Hesabı</div>
+                  <div className="text-xs font-bold text-white truncate">
+                    {session?.user?.name ||
+                      `${session?.employee?.firstName || ''} ${session?.employee?.lastName || ''}`}
+                  </div>
+                  <div className="text-[10px] text-gray-400 truncate">
+                    {isOwner ? 'İşletme Sahibi' : 'Şube Müdürü'}
+                  </div>
                 </div>
               </div>
               <button
@@ -977,6 +1203,20 @@ export default function ModeratorDashboard({ session, onLogout }) {
           </div>
         ) : (
           <div className="p-3.5 sm:p-6 space-y-5 sm:space-y-6 flex-1">
+            {/* VIEW 0: TÜM ŞUBELER GENEL BAKIŞ (Owner Only) */}
+            {activeNav === 'ALL_BRANCHES' && isOwner && (
+              <AllBranchesOverview
+                showNotice={showNotice}
+                onSelectBranch={(branchId) => {
+                  const found = companies.find((c) => c._id === branchId);
+                  if (found) {
+                    setSelectedCompany(found);
+                    setActiveNav('LIVE_REPORT');
+                  }
+                }}
+              />
+            )}
+
             {/* VIEW 1: AKTİF RAPOR */}
             {activeNav === 'LIVE_REPORT' && (
               <div className="space-y-6">
@@ -1191,8 +1431,22 @@ export default function ModeratorDashboard({ session, onLogout }) {
                           liveReport.roster.map((r) => (
                             <tr key={r._id} className="hover:bg-discord-hover/50">
                               <td className="py-3 px-4 font-semibold text-white">
-                                {r.firstName} {r.lastName}
-                                <div className="text-[11px] text-gray-400 font-normal">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span>
+                                    {r.firstName} {r.lastName}
+                                  </span>
+                                  {r.isBranchManager && (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                      Şube Müdürü
+                                    </span>
+                                  )}
+                                  {r.isTransferredHere && (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                                      🔄 Geçici Görevli ({r.homeCompanyName || 'Diğer Şube'})
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-gray-400 font-normal mt-0.5">
                                   {r.role} • {r.workMode}
                                 </div>
                               </td>
@@ -1209,33 +1463,52 @@ export default function ModeratorDashboard({ session, onLogout }) {
                                     ? `Dinamik Vardiya${r.effectiveSchedule?.label ? ` (${r.effectiveSchedule.label})` : ''}`
                                     : 'Sabit Mesai'}
                                 </div>
+                                {r.isLate && r.requiredCheckOutTime && (
+                                  <div className="text-[10px] text-amber-300 font-semibold mt-0.5">
+                                    ⏱️ Telafi Çıkış: {r.requiredCheckOutTime} (+{r.lateMinutes} dk)
+                                  </div>
+                                )}
                               </td>
                               <td className="py-3 px-4 whitespace-nowrap">
-                                {r.liveState === 'IN' && (
-                                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-semibold">
-                                    İçeride {r.isLate ? '(Geç Giriş)' : ''}
-                                  </span>
-                                )}
-                                {r.liveState === 'OUT' && (
-                                  <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400 font-semibold">
-                                    Çıkış Yaptı {r.isEarlyLeave ? '(Erken)' : ''}
-                                  </span>
-                                )}
-                                {r.liveState === 'ON_LEAVE' && (
-                                  <span className="px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 font-semibold">
-                                    Onaylı İzinli
-                                  </span>
-                                )}
-                                {r.liveState === 'OFF_DAY' && (
-                                  <span className="px-2.5 py-0.5 rounded-full bg-gray-800 text-gray-400 font-semibold">
-                                    Vardiya Tatili (OFF)
-                                  </span>
-                                )}
-                                {r.liveState === 'ABSENT' && (
-                                  <span className="px-2.5 py-0.5 rounded-full bg-red-500/10 text-red-300">
-                                    Giriş Yok
-                                  </span>
-                                )}
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {r.liveState === 'IN' && (
+                                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-semibold">
+                                      İçeride {r.isLate ? `(${r.lateMinutes || ''}dk Geç)` : ''}
+                                    </span>
+                                  )}
+                                  {r.liveState === 'OUT' && (
+                                    <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400 font-semibold">
+                                      Çıkış Yaptı {r.isEarlyLeave ? `(${r.earlyLeaveMinutes || ''}dk Erken)` : ''}
+                                    </span>
+                                  )}
+                                  {r.liveState === 'ON_LEAVE' && (
+                                    <span className="px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 font-semibold">
+                                      Onaylı İzinli
+                                    </span>
+                                  )}
+                                  {r.liveState === 'OFF_DAY' && (
+                                    <span className="px-2.5 py-0.5 rounded-full bg-gray-800 text-gray-400 font-semibold">
+                                      Vardiya Tatili (OFF)
+                                    </span>
+                                  )}
+                                  {r.liveState === 'ABSENT' && (
+                                    <span className="px-2.5 py-0.5 rounded-full bg-red-500/10 text-red-300">
+                                      Giriş Yok
+                                    </span>
+                                  )}
+
+                                  {/* GPS Verification or Flagged Warning Badge */}
+                                  {r.gps?.verified && (
+                                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 text-[10px] font-semibold">
+                                      📍 {r.gps.distanceMeters}m
+                                    </span>
+                                  )}
+                                  {r.gps?.flagged && (
+                                    <span className="px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/40 text-[10px] font-bold">
+                                      ⚠️ {r.gps.flagReason}
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                               <td className="py-3 px-4 font-mono text-gray-300 whitespace-nowrap">
                                 {r.firstCheckInTime
@@ -1377,9 +1650,21 @@ export default function ModeratorDashboard({ session, onLogout }) {
                             <div className="flex-1 min-w-0 space-y-1.5">
                               {/* Line 1: Full Employee Name + Status Badge */}
                               <div className="flex items-center justify-between gap-2">
-                                <span className="text-sm font-bold text-white truncate">
-                                  {emp.firstName} {emp.lastName}
-                                </span>
+                                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                  <span className="text-sm font-bold text-white truncate">
+                                    {emp.firstName} {emp.lastName}
+                                  </span>
+                                  {emp.isBranchManager && (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                      Şube Müdürü
+                                    </span>
+                                  )}
+                                  {emp.isTransferredHere && (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                                      🔄 Geçici Görevli ({emp.homeCompanyName || 'Diğer Şube'})
+                                    </span>
+                                  )}
+                                </div>
                                 {renderStatusBadge(emp)}
                               </div>
 
@@ -1849,6 +2134,114 @@ export default function ModeratorDashboard({ session, onLogout }) {
                             </div>
                           </form>
 
+                          {/* Şubeler Arası Geçici Görevlendirme (Cross-Branch Temporary Assignment - Owner Only) */}
+                          {isOwner && companies.length > 1 && !selectedEmployee.isTransferredHere && (
+                            <div className="bg-discord-card p-4 rounded-2xl border border-indigo-500/30 space-y-3">
+                              <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                  <ArrowRightLeft className="w-4 h-4 text-indigo-400" />
+                                  <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-300">
+                                    Şubeler Arası Geçici Görevlendirme
+                                  </h4>
+                                </div>
+                                <span className="text-[10px] text-gray-400">
+                                  Görev süresi boyunca hedef şube QR ve GPS&apos;i ile çalışır
+                                </span>
+                              </div>
+
+                              <form onSubmit={handleCreateBranchTransfer} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                                <div>
+                                  <label className="block text-[10px] text-gray-400 mb-1">Hedef Şube</label>
+                                  <select
+                                    value={transferForm.toCompanyId}
+                                    onChange={(e) => setTransferForm({ ...transferForm, toCompanyId: e.target.value })}
+                                    className="w-full bg-discord-darkest border border-gray-700 rounded-lg px-2.5 py-1.5 text-white"
+                                  >
+                                    <option value="">Şube Seçin...</option>
+                                    {companies
+                                      .filter((c) => String(c._id) !== String(selectedCompany?._id))
+                                      .map((c) => (
+                                        <option key={c._id} value={c._id}>
+                                          {c.name}
+                                        </option>
+                                      ))}
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] text-gray-400 mb-1">Başlangıç Tarihi</label>
+                                  <input
+                                    type="date"
+                                    required
+                                    value={transferForm.startDate}
+                                    onChange={(e) => setTransferForm({ ...transferForm, startDate: e.target.value })}
+                                    className="w-full bg-discord-darkest border border-gray-700 rounded-lg px-2.5 py-1.5 text-white"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] text-gray-400 mb-1">Bitiş Tarihi</label>
+                                  <input
+                                    type="date"
+                                    required
+                                    value={transferForm.endDate}
+                                    onChange={(e) => setTransferForm({ ...transferForm, endDate: e.target.value })}
+                                    className="w-full bg-discord-darkest border border-gray-700 rounded-lg px-2.5 py-1.5 text-white"
+                                  />
+                                </div>
+                                <div className="sm:col-span-2">
+                                  <input
+                                    type="text"
+                                    placeholder="Görevlendirme notu (Örn: 1 haftalık destek personeli)"
+                                    value={transferForm.note}
+                                    onChange={(e) => setTransferForm({ ...transferForm, note: e.target.value })}
+                                    className="w-full bg-discord-darkest border border-gray-700 rounded-lg px-2.5 py-1.5 text-white"
+                                  />
+                                </div>
+                                <button
+                                  type="submit"
+                                  disabled={savingTransfer}
+                                  className="py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition"
+                                >
+                                  {savingTransfer ? 'Kaydediliyor...' : '+ Geçici Görevlendir'}
+                                </button>
+                              </form>
+
+                              {selectedEmployee.branchTransfers?.length > 0 && (
+                                <div className="space-y-1.5 pt-2 border-t border-gray-800">
+                                  <span className="text-[10px] font-bold uppercase text-gray-400">
+                                    Tanımlı Geçici Görevlendirmeler:
+                                  </span>
+                                  {selectedEmployee.branchTransfers.map((tr) => (
+                                    <div
+                                      key={tr._id}
+                                      className="flex items-center justify-between bg-discord-darkest px-3 py-2 rounded-lg border border-gray-800 text-xs"
+                                    >
+                                      <div>
+                                        <span className="font-bold text-indigo-300">
+                                          🔄 {tr.toCompanyName}
+                                        </span>
+                                        <span className="text-gray-400 ml-2">
+                                          {new Date(tr.startDate).toLocaleDateString('tr-TR')} –{' '}
+                                          {new Date(tr.endDate).toLocaleDateString('tr-TR')}
+                                        </span>
+                                        {tr.note && (
+                                          <span className="text-gray-500 ml-1.5">({tr.note})</span>
+                                        )}
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteBranchTransfer(tr._id)}
+                                        className="text-gray-400 hover:text-red-400"
+                                        title="Görevlendirmeyi İptal Et"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
                           {/* Shortcut to Master Haftalık Mesai Table + Single-Employee Mini Planner */}
                           {selectedEmployee.scheduleType === 'DYNAMIC' && (
                             <div className="bg-discord-card p-4 rounded-2xl border border-indigo-500/30 space-y-4">
@@ -2033,23 +2426,30 @@ export default function ModeratorDashboard({ session, onLogout }) {
                             </div>
                           </div>
 
-                          {/* Pending Employee Vacation Requests */}
-                          {empVacations.some((v) => v.status === 'PENDING') && (
+                          {/* Pending or Pre-Approved Employee Vacation Requests (Two-Step Approval) */}
+                          {empVacations.some((v) => v.status === 'PENDING' || v.status === 'PRE_APPROVED') && (
                             <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 space-y-3">
                               <div className="flex items-center gap-2 text-amber-300 text-xs font-bold uppercase tracking-wider">
                                 <Bell className="w-4 h-4" />
-                                <span>Onay Bekleyen İzin Talepleri</span>
+                                <span>Onay Bekleyen İzin Talepleri (2 Aşamalı Onay)</span>
                               </div>
                               {empVacations
-                                .filter((v) => v.status === 'PENDING')
+                                .filter((v) => v.status === 'PENDING' || v.status === 'PRE_APPROVED')
                                 .map((v) => (
                                   <div
                                     key={v._id}
                                     className="bg-discord-card p-3.5 rounded-xl border border-gray-800 flex flex-wrap items-center justify-between gap-3 text-xs"
                                   >
                                     <div>
-                                      <div className="font-bold text-white">
-                                        {v.type} İzin Talebi ({v.durationType} • {v.daysCount} Gün)
+                                      <div className="flex items-center gap-2">
+                                        <span className="font-bold text-white">
+                                          {v.type} İzin Talebi ({v.durationType} • {v.daysCount} Gün)
+                                        </span>
+                                        {v.status === 'PRE_APPROVED' && (
+                                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">
+                                            ✓ Şube Müdürü Ön Onayladı ({v.preApprovedBy || 'Şube Müdürü'})
+                                          </span>
+                                        )}
                                       </div>
                                       <div className="text-gray-300 mt-0.5">
                                         {new Date(v.startDate).toLocaleDateString('tr-TR')} —{' '}
@@ -2062,14 +2462,29 @@ export default function ModeratorDashboard({ session, onLogout }) {
                                       )}
                                     </div>
                                     <div className="flex items-center gap-2">
-                                      <button
-                                        type="button"
-                                        onClick={() => handleVacationDecision(v._id, 'APPROVED')}
-                                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
-                                      >
-                                        <Check className="w-3.5 h-3.5" />
-                                        Onayla
-                                      </button>
+                                      {isOwner ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleVacationDecision(v._id, 'APPROVED')}
+                                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                                        >
+                                          <Check className="w-3.5 h-3.5" />
+                                          Nihai Onay Ver
+                                        </button>
+                                      ) : v.status === 'PENDING' ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleVacationDecision(v._id, 'PRE_APPROVED')}
+                                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold"
+                                        >
+                                          <Check className="w-3.5 h-3.5" />
+                                          Şube Müdürü Ön Onayı Ver
+                                        </button>
+                                      ) : (
+                                        <span className="text-[11px] text-amber-300 font-semibold">
+                                          İşletme Sahibi Nihai Onayı Bekleniyor
+                                        </span>
+                                      )}
                                       <button
                                         type="button"
                                         onClick={() => handleVacationDecision(v._id, 'REJECTED')}
@@ -2101,7 +2516,9 @@ export default function ModeratorDashboard({ session, onLogout }) {
                                   className="w-full bg-discord-darkest border border-gray-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
                                 >
                                   <option value="Ücretli">Ücretli (Yıllık İzinden Düşer)</option>
-                                  <option value="Ücretsiz">Ücretsiz</option>
+                                  <option value="Ücretsiz">Ücretsiz İzin</option>
+                                  <option value="Mazeret">Mazeret İzni</option>
+                                  <option value="Raporlu">Raporlu / İstirahat</option>
                                 </select>
                               </div>
                               <div>
@@ -2208,6 +2625,82 @@ export default function ModeratorDashboard({ session, onLogout }) {
 
                       {drawerTab === 'GUVENLIK' && (
                         <div className="space-y-5">
+                          {/* 1. Şube Müdürü Yetkisi (Owner Only) */}
+                          {isOwner && selectedEmployee.isActive && (
+                            <div className="bg-discord-card p-4 rounded-xl border border-amber-500/30 space-y-3">
+                              <div className="flex items-center justify-between gap-3">
+                                <div>
+                                  <h4 className="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                                    <Shield className="w-4 h-4" />
+                                    Şube Müdürü Yetkisi (isBranchManager)
+                                  </h4>
+                                  <p className="text-xs text-gray-400 mt-1 leading-relaxed">
+                                    Aktif edildiğinde bu personel yalnızca <strong>{selectedCompany?.name}</strong> şubesinin yönetim paneline erişebilir, izin taleplerine ön onay verebilir ve haftalık vardiya planı hazırlayıp onayınıza gönderebilir.
+                                  </p>
+                                </div>
+                                <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(selectedEmployee.isBranchManager)}
+                                    onChange={(e) => handleToggleBranchManager(e.target.checked)}
+                                    className="w-5 h-5 accent-amber-500 rounded cursor-pointer"
+                                  />
+                                  <span className="text-xs font-bold text-white">
+                                    {selectedEmployee.isBranchManager ? 'Yetki Aktif' : 'Yetki Ver'}
+                                  </span>
+                                </label>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* 2. Biometric Device Passkey Lock (FaceID / Fingerprint) & KVKK Status */}
+                          <div className="bg-discord-card p-4 rounded-xl border border-gray-800 space-y-3">
+                            <div className="flex items-center justify-between">
+                              <h4 className="text-xs font-bold uppercase tracking-wider text-gray-300 flex items-center gap-1.5">
+                                <Fingerprint className="w-4 h-4 text-indigo-400" />
+                                Cihaz Kilidi (Parmak İzi / FaceID) & KVKK Durumu
+                              </h4>
+                              {selectedEmployee.passkey?.credentialId || selectedEmployee.hasPasskey ? (
+                                <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                                  ✓ Cihaz Eşleştirildi ({selectedEmployee.passkey?.deviceName || 'Telefon'})
+                                </span>
+                              ) : (
+                                <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-gray-800 text-gray-400">
+                                  Henüz Eşleştirilmedi
+                                </span>
+                              )}
+                            </div>
+
+                            <p className="text-xs text-gray-400 leading-relaxed">
+                              Personel telefonunu değiştirdiğinde veya cihaz kilidi nedeniyle giriş yapamadığında aşağıdaki butonla Parmak İzi / FaceID kilidini sıfırlayabilirsiniz.
+                            </p>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                              <span className="text-[11px] text-gray-400">
+                                KVKK Onayı:{' '}
+                                <strong className={selectedEmployee.kvkkApprovedAt ? 'text-emerald-400' : 'text-amber-400'}>
+                                  {selectedEmployee.kvkkApprovedAt
+                                    ? `Onaylandı (${new Date(selectedEmployee.kvkkApprovedAt).toLocaleDateString('tr-TR')})`
+                                    : 'Bekliyor'}
+                                </strong>
+                              </span>
+
+                              {(selectedEmployee.passkey?.credentialId || selectedEmployee.hasPasskey) && (
+                                <button
+                                  type="button"
+                                  disabled={resettingPasskey}
+                                  onClick={handleResetEmployeePasskey}
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-semibold transition"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  {resettingPasskey
+                                    ? 'Sıfırlanıyor...'
+                                    : 'Cihaz / Parmak İzi Kilidini Sıfırla'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
                           {selectedEmployee.computedStatus === 'INVITE_EXPIRED' && (
                             <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/30 space-y-2">
                               <div className="flex items-center gap-2 text-red-400 font-bold text-xs">
@@ -2295,7 +2788,9 @@ export default function ModeratorDashboard({ session, onLogout }) {
               <WeeklyShiftTableView
                 company={selectedCompany}
                 employees={employees}
+                isOwner={isOwner}
                 onRefreshEmployees={fetchEmployees}
+                onRefreshCompanies={fetchCompanies}
                 showNotice={showNotice}
               />
             )}
@@ -2309,17 +2804,25 @@ export default function ModeratorDashboard({ session, onLogout }) {
               />
             )}
 
-            {/* VIEW 3: AYLIK ÖZET (Monthly Attendance & Puantaj CSV Export) */}
+            {/* VIEW 2.9: İŞLEM KAYITLARI (Owner-Only Audit Log) */}
+            {activeNav === 'AUDIT_LOGS' && isOwner && (
+              <AuditLogsView
+                companies={companies}
+                selectedCompany={selectedCompany}
+              />
+            )}
+
+            {/* VIEW 3: AYLIK ÖZET (Monthly Attendance & Puantaj CSV + PDF Export) */}
             {activeNav === 'MONTHLY' && (
               <div className="space-y-6">
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div>
-                    <h1 className="text-xl font-bold text-white">Aylık Özet & Puantaj Tablosu</h1>
+                    <h1 className="text-xl font-bold text-white">Aylık Özet & Birleşik Puantaj Tablosu</h1>
                     <p className="text-xs text-gray-400 mt-0.5">
-                      Personel bazlı aylık çalışılan gün, tam giriş-çıkış mesai saati, kendi vardiyasına göre geç kalma ve onaylı izinler
+                      Erken giriş sabitleme, 60 dk fazla mesai barajı, günlük mola düşümü ({monthlyData?.settings?.breakMinutes ?? 60} dk), geç kalma telafisi ve şubeler arası birleşik puantaj
                     </p>
                   </div>
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
                     <input
                       type="month"
                       value={selectedMonth}
@@ -2327,11 +2830,19 @@ export default function ModeratorDashboard({ session, onLogout }) {
                       className="bg-discord-sidebar border border-gray-700 rounded-xl px-3.5 py-2 text-xs text-white"
                     />
                     <button
+                      type="button"
+                      onClick={handlePrintMonthlyPdf}
+                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-discord-sidebar hover:bg-discord-hover border border-gray-700 text-gray-200 text-xs font-semibold transition"
+                    >
+                      <Printer className="w-3.5 h-3.5 text-indigo-400" />
+                      PDF Puantaj / Yazdır
+                    </button>
+                    <button
                       onClick={handleExportMonthlyCsv}
                       className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      Excel / CSV Puantaj İndir
+                      Excel / CSV İndir
                     </button>
                   </div>
                 </div>
@@ -2340,21 +2851,23 @@ export default function ModeratorDashboard({ session, onLogout }) {
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
-                        <tr className="border-b border-gray-800 text-gray-400 bg-discord-card">
+                        <tr className="border-b border-gray-800 text-gray-400 bg-discord-card whitespace-nowrap">
                           <th className="py-3.5 px-4">Personel & Vardiya</th>
                           <th className="py-3.5 px-4">Çalışılan Gün</th>
-                          <th className="py-3.5 px-4">Toplam Fiili Saat</th>
-                          <th className="py-3.5 px-4">Geç Kalma</th>
-                          <th className="py-3.5 px-4">Erken Çıkış</th>
-                          <th className="py-3.5 px-4">Ücretli İzin</th>
-                          <th className="py-3.5 px-4">Ücretsiz İzin</th>
+                          <th className="py-3.5 px-4">Normal Mesai</th>
+                          <th className="py-3.5 px-4">Fazla Mesai (&gt;1s)</th>
+                          <th className="py-3.5 px-4">Eksik Süre</th>
+                          <th className="py-3.5 px-4">Geç Kalma (Dk)</th>
+                          <th className="py-3.5 px-4">Erken Çıkış (Dk)</th>
+                          <th className="py-3.5 px-4">Tatil Mesaisi</th>
+                          <th className="py-3.5 px-4">İzinler (Ücr / Ücs / Maz-Rap)</th>
                           <th className="py-3.5 px-4">Kalan Yıllık İzin</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-800/60">
                         {!monthlyData?.rows?.length ? (
                           <tr>
-                            <td colSpan={8} className="py-8 text-center text-gray-500">
+                            <td colSpan={10} className="py-8 text-center text-gray-500">
                               Kayıt bulunamadı.
                             </td>
                           </tr>
@@ -2370,11 +2883,20 @@ export default function ModeratorDashboard({ session, onLogout }) {
                               className={`cursor-pointer transition ${
                                 selectedMonthlyRow?.employee?._id === r.employee._id
                                   ? 'bg-discord-active'
-                                : 'hover:bg-discord-hover/40'
+                                  : 'hover:bg-discord-hover/40'
                               }`}
                             >
                               <td className="py-3 px-4 font-semibold text-white">
-                                {r.employee.firstName} {r.employee.lastName}
+                                <div className="flex items-center gap-1.5">
+                                  <span>
+                                    {r.employee.firstName} {r.employee.lastName}
+                                  </span>
+                                  {r.employee.isTransferredHere && (
+                                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300">
+                                      🔄 Geçici
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="text-[11px] text-gray-400 font-normal">
                                   {r.employee.role} •{' '}
                                   {r.employee.scheduleType === 'DYNAMIC'
@@ -2382,25 +2904,32 @@ export default function ModeratorDashboard({ session, onLogout }) {
                                     : `${r.employee.shiftStartTime}–${r.employee.shiftEndTime}`}
                                 </div>
                               </td>
-                              <td className="py-3 px-4 font-bold text-emerald-400">
+                              <td className="py-3 px-4 font-bold text-emerald-400 whitespace-nowrap">
                                 {r.stats.workedDays} Gün
                               </td>
-                              <td className="py-3 px-4 font-mono text-gray-200 font-semibold">
-                                {r.stats.totalWorkedHours} sa
+                              <td className="py-3 px-4 font-mono text-gray-200 font-semibold whitespace-nowrap">
+                                {r.stats.normalWorkedHours ?? r.stats.totalWorkedHours} sa
                               </td>
-                              <td className="py-3 px-4 text-red-400 font-semibold">
-                                {r.stats.lateDays} kez
+                              <td className="py-3 px-4 font-mono text-emerald-300 font-bold whitespace-nowrap">
+                                +{r.stats.overtimeHours ?? 0} sa
                               </td>
-                              <td className="py-3 px-4 text-amber-400">
-                                {r.stats.earlyLeaveDays} kez
+                              <td className="py-3 px-4 font-mono text-amber-300 whitespace-nowrap">
+                                {r.stats.missingHours ?? 0} sa
                               </td>
-                              <td className="py-3 px-4 text-indigo-300 font-semibold">
-                                {r.stats.paidLeaveDays} Gün
+                              <td className="py-3 px-4 text-red-400 font-semibold whitespace-nowrap">
+                                {r.stats.lateDays} kez ({r.stats.totalLateMinutes || 0} dk)
                               </td>
-                              <td className="py-3 px-4 text-gray-300 font-semibold">
-                                {r.stats.unpaidLeaveDays} Gün
+                              <td className="py-3 px-4 text-amber-400 whitespace-nowrap">
+                                {r.stats.earlyLeaveDays} kez ({r.stats.totalEarlyLeaveMinutes || 0} dk)
                               </td>
-                              <td className="py-3 px-4 font-semibold text-white">
+                              <td className="py-3 px-4 text-purple-300 font-semibold whitespace-nowrap">
+                                {r.stats.holidayWorkedDays || 0} Gün
+                              </td>
+                              <td className="py-3 px-4 text-indigo-300 font-semibold whitespace-nowrap">
+                                {r.stats.paidLeaveDays}G / {r.stats.unpaidLeaveDays}G /{' '}
+                                {(r.stats.mazeretLeaveDays || 0) + (r.stats.raporluDays || 0)}G
+                              </td>
+                              <td className="py-3 px-4 font-semibold text-white whitespace-nowrap">
                                 {r.employee.annualLeaveRemaining} / {r.employee.annualLeaveTotal} Gün
                               </td>
                             </tr>
@@ -2672,6 +3201,206 @@ export default function ModeratorDashboard({ session, onLogout }) {
                           </button>
                         );
                       })}
+                    </div>
+                  </div>
+
+                  {/* Phase 2: Custom Shift, Break, Overtime Threshold & Late Make-Up Rules */}
+                  <div className="pt-4 border-t border-gray-800 space-y-4">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-300">
+                      Puantaj, Fazla Mesai Barajı & Geç Kalma Telafisi Kuralları
+                    </h3>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold uppercase text-gray-400 mb-1.5">
+                          Günlük Yemek / Mola Kesintisi (Dakika)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={180}
+                          value={settingsForm.breakMinutes}
+                          onChange={(e) =>
+                            setSettingsForm({ ...settingsForm, breakMinutes: Number(e.target.value) })
+                          }
+                          className="w-full bg-discord-darkest border border-gray-700 rounded-xl px-3.5 py-2 text-sm text-white"
+                        />
+                        <span className="text-[11px] text-gray-500">
+                          4 saatten uzun vardiyalarda günlük net çalışma süresinden düşülür (Varsayılan: 60 dk).
+                        </span>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold uppercase text-gray-400 mb-1.5">
+                          Fazla Mesai Sayılma Barajı (Dakika)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={240}
+                          value={settingsForm.overtimeThresholdMinutes}
+                          onChange={(e) =>
+                            setSettingsForm({
+                              ...settingsForm,
+                              overtimeThresholdMinutes: Number(e.target.value)
+                            })
+                          }
+                          className="w-full bg-discord-darkest border border-gray-700 rounded-xl px-3.5 py-2 text-sm text-white"
+                        />
+                        <span className="text-[11px] text-gray-500">
+                          Örn: 60 dk seçildiğinde, çıkış saatinden sonraki ilk 59 dk fazla mesai sayılmaz; 1 saati aşınca fazla mesai yazılır.
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label className="p-3.5 rounded-xl bg-discord-card border border-gray-800 flex items-start gap-2.5 cursor-pointer text-xs">
+                        <input
+                          type="checkbox"
+                          checked={settingsForm.clampEarlyCheckIn}
+                          onChange={(e) =>
+                            setSettingsForm({ ...settingsForm, clampEarlyCheckIn: e.target.checked })
+                          }
+                          className="mt-0.5 w-4 h-4 accent-indigo-500 rounded"
+                        />
+                        <div>
+                          <div className="font-bold text-white">
+                            Erken Girişleri Vardiya Başlangıcına Sabitle
+                          </div>
+                          <p className="text-[11px] text-gray-400 mt-0.5">
+                            Personel vardiyasından erken QR okutsa bile (Örn: 08:40) puantaj süresi vardiya başlangıcından (09:00) itibaren hesaplanır.
+                          </p>
+                        </div>
+                      </label>
+
+                      <label className="p-3.5 rounded-xl bg-discord-card border border-gray-800 flex items-start gap-2.5 cursor-pointer text-xs">
+                        <input
+                          type="checkbox"
+                          checked={settingsForm.enforceLateMakeup}
+                          onChange={(e) =>
+                            setSettingsForm({ ...settingsForm, enforceLateMakeup: e.target.checked })
+                          }
+                          className="mt-0.5 w-4 h-4 accent-indigo-500 rounded"
+                        />
+                        <div>
+                          <div className="font-bold text-white">
+                            Geç Kalma Telafisi Zorunluluğu (Geç Kalınan Süre Kadar Geç Çıkış)
+                          </div>
+                          <p className="text-[11px] text-gray-400 mt-0.5">
+                            Personel 25 dk geç kalırsa zorunlu çıkış saati otomatik +25 dk ileri kaydırılır ve erken çıkarsa uyarılır.
+                          </p>
+                        </div>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Phase 2: GPS Location Verification Settings with (?) Tooltips */}
+                  <div className="pt-4 border-t border-gray-800 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <MapPin className="w-4 h-4 text-emerald-400" />
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+                          İş Yeri GPS Konum Doğrulaması (Option B — Uyarı Modu)
+                        </h3>
+                      </div>
+
+                      <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-white">
+                        <input
+                          type="checkbox"
+                          checked={settingsForm.locationEnabled}
+                          onChange={(e) =>
+                            setSettingsForm({ ...settingsForm, locationEnabled: e.target.checked })
+                          }
+                          className="w-4 h-4 accent-emerald-500 rounded"
+                        />
+                        <span>GPS Konum Kontrolü Aktif</span>
+                      </label>
+                    </div>
+
+                    <p className="text-xs text-gray-400 leading-relaxed">
+                      Personel QR kodu okuttuğunda telefonunun GPS konumu şube koordinatlarıyla karşılaştırılır. Konumu kapalıysa veya belirlenen metre yarıçapının dışındaysa giriş engellenmez ancak <strong>Aktif Rapor</strong> ve <strong>Aylık Özet</strong> ekranında kırmızı uyarı rozetiyle işaretlenir.
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCaptureWorkplaceGps}
+                        disabled={capturingGps}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-semibold transition"
+                      >
+                        <MapPin className="w-4 h-4" />
+                        {capturingGps
+                          ? 'GPS Koordinatları Alınıyor...'
+                          : '📍 Şu Anki Konumumu İş Yeri Olarak Kaydet'}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="flex items-center gap-1 text-[11px] font-semibold uppercase text-gray-400 mb-1">
+                          <span>Enlem (Latitude)</span>
+                          <span
+                            title="Şubenizin Google Haritalar üzerindeki kuzey-güney GPS koordinatıdır (Örn: 41.0082)."
+                            className="text-gray-500 hover:text-indigo-300 cursor-help"
+                          >
+                            <HelpCircle className="w-3.5 h-3.5" />
+                          </span>
+                        </label>
+                        <input
+                          type="number"
+                          step="any"
+                          placeholder="41.0082"
+                          value={settingsForm.latitude}
+                          onChange={(e) =>
+                            setSettingsForm({ ...settingsForm, latitude: e.target.value })
+                          }
+                          className="w-full bg-discord-darkest border border-gray-700 rounded-xl px-3 py-2 text-xs font-mono text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="flex items-center gap-1 text-[11px] font-semibold uppercase text-gray-400 mb-1">
+                          <span>Boylam (Longitude)</span>
+                          <span
+                            title="Şubenizin Google Haritalar üzerindeki doğu-batı GPS koordinatıdır (Örn: 28.9784)."
+                            className="text-gray-500 hover:text-indigo-300 cursor-help"
+                          >
+                            <HelpCircle className="w-3.5 h-3.5" />
+                          </span>
+                        </label>
+                        <input
+                          type="number"
+                          step="any"
+                          placeholder="28.9784"
+                          value={settingsForm.longitude}
+                          onChange={(e) =>
+                            setSettingsForm({ ...settingsForm, longitude: e.target.value })
+                          }
+                          className="w-full bg-discord-darkest border border-gray-700 rounded-xl px-3 py-2 text-xs font-mono text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="flex items-center gap-1 text-[11px] font-semibold uppercase text-gray-400 mb-1">
+                          <span>Mesafe Yarıçapı (Metre)</span>
+                          <span
+                            title="Bina içi beton duvarlar telefon GPS sinyalini 15-35 metre saptırabilir. Yanlış uyarıları önlemek için 50m ile 100m arası önerilir."
+                            className="text-gray-500 hover:text-indigo-300 cursor-help"
+                          >
+                            <HelpCircle className="w-3.5 h-3.5" />
+                          </span>
+                        </label>
+                        <input
+                          type="number"
+                          min={15}
+                          max={1000}
+                          value={settingsForm.radiusMeters}
+                          onChange={(e) =>
+                            setSettingsForm({ ...settingsForm, radiusMeters: Number(e.target.value) })
+                          }
+                          className="w-full bg-discord-darkest border border-gray-700 rounded-xl px-3 py-2 text-xs font-mono text-white"
+                        />
+                      </div>
                     </div>
                   </div>
 

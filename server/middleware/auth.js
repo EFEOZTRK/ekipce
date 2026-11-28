@@ -26,13 +26,18 @@ async function requireAuth(req, res, next) {
     const decoded = jwt.verify(token, JWT_SECRET);
 
     if (decoded.role === 'MODERATOR') {
-      const user = await User.findById(decoded.id).select('-passwordHash -emailVerificationTokenHash -resetPasswordTokenHash');
+      const user = await User.findById(decoded.id).select(
+        '-passwordHash -emailVerificationTokenHash -resetPasswordTokenHash'
+      );
       if (!user) {
         return res.status(401).json({ message: 'Geçersiz oturum.' });
       }
       req.auth = {
         id: user._id.toString(),
         role: 'MODERATOR',
+        isOwner: true,
+        isBranchManager: false,
+        actorName: user.name,
         user
       };
       return next();
@@ -41,9 +46,8 @@ async function requireAuth(req, res, next) {
     if (decoded.role === 'EMPLOYEE') {
       const employee = await Employee.findById(decoded.id)
         .select('-passwordHash -inviteTokenHash')
-        .populate('companyId', 'name logoUrl settings');
+        .populate('companyId', 'name logoUrl location settings moderatorId');
 
-      // Crucial: If employee was archived/deactivated, immediately reject active session
       if (!employee || !employee.isActive || employee.accountStatus !== 'ACTIVE') {
         res.clearCookie('qr_token');
         return res.status(401).json({ message: 'Kullanıcı adı veya şifre hatalı.' });
@@ -52,6 +56,9 @@ async function requireAuth(req, res, next) {
       req.auth = {
         id: employee._id.toString(),
         role: 'EMPLOYEE',
+        isOwner: false,
+        isBranchManager: Boolean(employee.isBranchManager),
+        actorName: `${employee.firstName} ${employee.lastName}`,
         companyId: employee.companyId?._id?.toString() || employee.companyId?.toString(),
         employee
       };
@@ -64,11 +71,29 @@ async function requireAuth(req, res, next) {
   }
 }
 
-function requireModerator(req, res, next) {
+/**
+ * Strictly requires the Business Owner (MODERATOR).
+ */
+function requireOwnerOnly(req, res, next) {
   if (!req.auth || req.auth.role !== 'MODERATOR') {
-    return res.status(403).json({ message: 'Bu işlem için yönetici (moderatör) yetkisi gereklidir.' });
+    return res.status(403).json({
+      message: 'Bu işlem yalnızca İşletme Sahibi (Ana Yönetici) tarafından yapılabilir.'
+    });
   }
   next();
+}
+
+/**
+ * Allows either the Business Owner (MODERATOR) OR an Employee promoted to Şube Müdürü (isBranchManager: true).
+ */
+function requireModerator(req, res, next) {
+  if (!req.auth) {
+    return res.status(401).json({ message: 'Oturum doğrulanamadı.' });
+  }
+  if (req.auth.role === 'MODERATOR' || (req.auth.role === 'EMPLOYEE' && req.auth.isBranchManager)) {
+    return next();
+  }
+  return res.status(403).json({ message: 'Bu işlem için yönetici veya şube müdürü yetkisi gereklidir.' });
 }
 
 function requireEmployee(req, res, next) {
@@ -78,11 +103,6 @@ function requireEmployee(req, res, next) {
   next();
 }
 
-/**
- * Switch-ready subscription guard:
- * When BILLING_ENABLED !== 'true', passes through immediately (Free Launch Mode).
- * When BILLING_ENABLED === 'true', checks active subscription or grandfathered grace period.
- */
 function requireActiveSubscription(req, res, next) {
   const billingEnabled = process.env.BILLING_ENABLED === 'true';
   if (!billingEnabled) {
@@ -91,7 +111,7 @@ function requireActiveSubscription(req, res, next) {
 
   const user = req.auth?.user;
   if (!user) {
-    return res.status(401).json({ message: 'Oturum doğrulanamadı.' });
+    return next();
   }
 
   const sub = user.subscription || {};
@@ -111,16 +131,48 @@ function requireActiveSubscription(req, res, next) {
   });
 }
 
-async function verifyCompanyOwnership(moderatorId, companyId) {
+/**
+ * Verifies access to a company/branch:
+ * - If MODERATOR (Owner): must own the company (`moderatorId === req.auth.id`).
+ * - If BRANCH_MANAGER (Şube Müdürü): can ONLY access their own assigned company (`_id === req.auth.companyId`).
+ */
+async function verifyCompanyOwnership(moderatorIdOrAuth, companyId) {
   if (!companyId) return null;
-  const company = await Company.findOne({ _id: companyId, moderatorId });
-  return company;
+
+  // Support passing either `req.auth` object or raw `moderatorId` string
+  if (typeof moderatorIdOrAuth === 'object' && moderatorIdOrAuth !== null) {
+    const auth = moderatorIdOrAuth;
+    if (auth.role === 'MODERATOR') {
+      return Company.findOne({ _id: companyId, moderatorId: auth.id });
+    }
+    if (auth.role === 'EMPLOYEE' && auth.isBranchManager) {
+      if (String(auth.companyId) !== String(companyId)) return null;
+      return Company.findById(companyId);
+    }
+    return null;
+  }
+
+  // Fallback when raw string ID is passed: check if it's a Moderator ID or a Branch Manager Employee ID
+  const companyByMod = await Company.findOne({ _id: companyId, moderatorId: moderatorIdOrAuth });
+  if (companyByMod) return companyByMod;
+
+  const bmEmp = await Employee.findOne({
+    _id: moderatorIdOrAuth,
+    companyId,
+    isActive: true,
+    isBranchManager: true
+  });
+  if (bmEmp) {
+    return Company.findById(companyId);
+  }
+  return null;
 }
 
 module.exports = {
   JWT_SECRET,
   requireAuth,
   requireModerator,
+  requireOwnerOnly,
   requireEmployee,
   requireActiveSubscription,
   verifyCompanyOwnership

@@ -2,7 +2,9 @@ const express = require('express');
 const ShiftAssignment = require('../models/ShiftAssignment');
 const Employee = require('../models/Employee');
 const Vacation = require('../models/Vacation');
-const { requireAuth, requireModerator, verifyCompanyOwnership } = require('../middleware/auth');
+const { requireAuth, requireModerator, requireOwnerOnly, verifyCompanyOwnership } = require('../middleware/auth');
+const { sendShiftUpdateEmail } = require('../utils/emailService');
+const { recordAuditLog } = require('../utils/auditLogger');
 
 const router = express.Router();
 
@@ -16,7 +18,7 @@ function isDateWithinVacation(dateKey, vac) {
 router.get('/', requireAuth, requireModerator, async (req, res) => {
   try {
     const { companyId, employeeId, startDate, endDate } = req.query;
-    const company = await verifyCompanyOwnership(req.auth.id, companyId);
+    const company = await verifyCompanyOwnership(req.auth, companyId);
     if (!company) {
       return res.status(404).json({ message: 'Şirket bulunamadı.' });
     }
@@ -37,24 +39,31 @@ router.get('/', requireAuth, requireModerator, async (req, res) => {
       vacFilter.endDate = { $gte: new Date(`${startDate}T00:00:00`) };
     }
 
-    const [shifts, approvedVacations] = await Promise.all([
+    const [shifts, approvedVacations, totalPendingInCompany] = await Promise.all([
       ShiftAssignment.find(filter).sort({ dateKey: 1 }),
-      Vacation.find(vacFilter)
+      Vacation.find(vacFilter),
+      ShiftAssignment.countDocuments({ companyId: company._id, approvalStatus: 'PENDING_APPROVAL' })
     ]);
 
-    return res.json({ shifts, approvedVacations });
+    const pendingInViewCount = shifts.filter((s) => s.approvalStatus === 'PENDING_APPROVAL').length;
+
+    return res.json({
+      shifts,
+      approvedVacations,
+      pendingApprovalCount: pendingInViewCount,
+      totalPendingInCompany
+    });
   } catch (err) {
     console.error('[Shifts:List]', err);
     return res.status(500).json({ message: 'Vardiya planı alınırken hata oluştu.' });
   }
 });
 
-// POST /api/shifts/bulk — Assign or update shift cells (supports single employee OR whole-team matrix)
+// POST /api/shifts/bulk — Assign or update shift cells (Owner = APPROVED; Branch Manager = PENDING_APPROVAL)
 router.post('/bulk', requireAuth, requireModerator, async (req, res) => {
   try {
     const { companyId, employeeId, entries } = req.body;
-    // entries: [{ employeeId?, dateKey: 'YYYY-MM-DD', isOffDay: false, startTime: '09:00', endTime: '17:00', label: 'Sabah' }]
-    const company = await verifyCompanyOwnership(req.auth.id, companyId);
+    const company = await verifyCompanyOwnership(req.auth, companyId);
     if (!company) {
       return res.status(404).json({ message: 'Şirket bulunamadı.' });
     }
@@ -80,7 +89,6 @@ router.post('/bulk', requireAuth, requireModerator, async (req, res) => {
     const minDate = new Date(`${dateKeys[0]}T00:00:00`);
     const maxDate = new Date(`${dateKeys[dateKeys.length - 1]}T23:59:59.999`);
 
-    // Fetch approved vacations in this window so we never overwrite an approved leave day with a work shift
     const approvedVacations = await Vacation.find({
       companyId: company._id,
       employeeId: { $in: empIds },
@@ -88,6 +96,11 @@ router.post('/bulk', requireAuth, requireModerator, async (req, res) => {
       startDate: { $lte: maxDate },
       endDate: { $gte: minDate }
     });
+
+    const isOwner = req.auth.role === 'MODERATOR';
+    const approvalStatus = isOwner ? 'APPROVED' : 'PENDING_APPROVAL';
+    const submittedByRole = isOwner ? 'MODERATOR' : 'BRANCH_MANAGER';
+    const submittedByName = req.auth.actorName || (isOwner ? 'İşletme Sahibi' : 'Şube Müdürü');
 
     const ops = [];
     const touchedEmpIds = new Set();
@@ -99,7 +112,6 @@ router.post('/bulk', requireAuth, requireModerator, async (req, res) => {
         (v) => v.employeeId.toString() === empIdStr && isDateWithinVacation(item.dateKey, v)
       );
 
-      // If the employee is on approved leave on this date, block assigning a working shift
       if (hasApprovedLeave && !item.isOffDay) {
         skippedBecauseOnVacation++;
         continue;
@@ -118,6 +130,9 @@ router.post('/bulk', requireAuth, requireModerator, async (req, res) => {
               startTime: item.startTime || '09:00',
               endTime: item.endTime || '18:00',
               label: item.label || (item.isOffDay ? 'İzin / OFF' : 'Vardiya'),
+              approvalStatus,
+              submittedByName,
+              submittedByRole,
               updatedAt: new Date()
             }
           },
@@ -137,6 +152,16 @@ router.post('/bulk', requireAuth, requireModerator, async (req, res) => {
       );
     }
 
+    await recordAuditLog({
+      company,
+      reqAuth: req.auth,
+      actionType: isOwner ? 'SHIFTS_UPDATED' : 'SHIFTS_SUBMITTED_FOR_APPROVAL',
+      targetName: `${dateKeys[0]} – ${dateKeys[dateKeys.length - 1]}`,
+      summary: isOwner
+        ? `Haftalık mesai tablosu (${dateKeys[0]} – ${dateKeys[dateKeys.length - 1]}) güncellendi ve onaylandı.`
+        : `Şube Müdürü haftalık mesai tablosunu (${dateKeys[0]} – ${dateKeys[dateKeys.length - 1]}) İşletme Sahibi onayına gönderdi.`
+    });
+
     const updatedShifts = await ShiftAssignment.find({
       companyId: company._id,
       employeeId: { $in: empIds },
@@ -144,11 +169,13 @@ router.post('/bulk', requireAuth, requireModerator, async (req, res) => {
     });
 
     return res.json({
-      message:
-        skippedBecauseOnVacation > 0
-          ? `Vardiya tablosu kaydedildi (${skippedBecauseOnVacation} izinli gün korundu).`
-          : 'Haftalık vardiya tablosu başarıyla kaydedildi.',
+      message: !isOwner
+        ? 'Haftalık vardiya planı kaydedildi ve İşletme Sahibinin onayına gönderildi.'
+        : skippedBecauseOnVacation > 0
+        ? `Vardiya tablosu kaydedildi (${skippedBecauseOnVacation} izinli gün korundu).`
+        : 'Haftalık vardiya tablosu başarıyla kaydedildi ve onaylandı.',
       shifts: updatedShifts,
+      approvalStatus,
       skippedBecauseOnVacation
     });
   } catch (err) {
@@ -157,11 +184,85 @@ router.post('/bulk', requireAuth, requireModerator, async (req, res) => {
   }
 });
 
-// POST /api/shifts/copy-week — Copy previous 7 days of shifts into target week (supports single employee OR whole company)
+// POST /api/shifts/approve-week — Owner approves or rejects pending weekly shift changes from Branch Manager
+router.post('/approve-week', requireAuth, requireOwnerOnly, async (req, res) => {
+  try {
+    const { companyId, startDate, endDate, decision } = req.body; // decision: 'APPROVED' | 'REJECTED'
+    const company = await verifyCompanyOwnership(req.auth, companyId);
+    if (!company) {
+      return res.status(404).json({ message: 'Şirket bulunamadı.' });
+    }
+
+    const filter = {
+      companyId: company._id,
+      approvalStatus: 'PENDING_APPROVAL'
+    };
+    if (startDate && endDate) {
+      filter.dateKey = { $gte: String(startDate), $lte: String(endDate) };
+    }
+
+    const pendingShifts = await ShiftAssignment.find(filter);
+    if (!pendingShifts.length) {
+      return res.json({ message: 'Onay bekleyen vardiya değişikliği bulunmuyor.' });
+    }
+
+    const empIds = [...new Set(pendingShifts.map((s) => s.employeeId.toString()))];
+
+    if (decision === 'REJECTED') {
+      await ShiftAssignment.deleteMany({ _id: { $in: pendingShifts.map((s) => s._id) } });
+      await recordAuditLog({
+        company,
+        reqAuth: req.auth,
+        actionType: 'SHIFTS_REJECTED',
+        targetName: `${startDate || ''} – ${endDate || ''}`,
+        summary: `Şube Müdürünün gönderdiği ${pendingShifts.length} vardiya değişikliği reddedildi.`
+      });
+      return res.json({ message: 'Onay bekleyen vardiya değişiklikleri reddedildi ve geri alındı.' });
+    }
+
+    await ShiftAssignment.updateMany(
+      { _id: { $in: pendingShifts.map((s) => s._id) } },
+      { $set: { approvalStatus: 'APPROVED', updatedAt: new Date() } }
+    );
+
+    // Notify affected employees via email
+    const affectedEmployees = await Employee.find({ _id: { $in: empIds }, isActive: true }).select(
+      'firstName lastName email'
+    );
+    const weekLabel = startDate && endDate ? `${startDate} / ${endDate}` : 'Güncel Hafta';
+    Promise.allSettled(
+      affectedEmployees.map((emp) =>
+        sendShiftUpdateEmail({
+          toEmail: emp.email,
+          employeeName: `${emp.firstName} ${emp.lastName}`,
+          companyName: company.name,
+          weekLabel
+        })
+      )
+    ).catch(() => {});
+
+    await recordAuditLog({
+      company,
+      reqAuth: req.auth,
+      actionType: 'SHIFTS_APPROVED',
+      targetName: weekLabel,
+      summary: `Şube Müdürünün hazırladığı haftalık vardiya planı (${weekLabel}) İşletme Sahibi tarafından onaylandı.`
+    });
+
+    return res.json({
+      message: 'Haftalık vardiya planı onaylandı ve personellere bildirim gönderildi.'
+    });
+  } catch (err) {
+    console.error('[Shifts:ApproveWeek]', err);
+    return res.status(500).json({ message: 'Vardiya onaylanırken hata oluştu.' });
+  }
+});
+
+// POST /api/shifts/copy-week — Copy previous 7 days of shifts into target week
 router.post('/copy-week', requireAuth, requireModerator, async (req, res) => {
   try {
     const { companyId, employeeId, targetMondayKey } = req.body;
-    const company = await verifyCompanyOwnership(req.auth.id, companyId);
+    const company = await verifyCompanyOwnership(req.auth, companyId);
     if (!company) {
       return res.status(404).json({ message: 'Şirket bulunamadı.' });
     }
@@ -210,6 +311,11 @@ router.post('/copy-week', requireAuth, requireModerator, async (req, res) => {
       });
     }
 
+    const isOwner = req.auth.role === 'MODERATOR';
+    const approvalStatus = isOwner ? 'APPROVED' : 'PENDING_APPROVAL';
+    const submittedByRole = isOwner ? 'MODERATOR' : 'BRANCH_MANAGER';
+    const submittedByName = req.auth.actorName || (isOwner ? 'İşletme Sahibi' : 'Şube Müdürü');
+
     const dayIndexByPrevKey = new Map(prevWeekKeys.map((k, idx) => [k, idx]));
     const ops = [];
     const touchedEmpIds = new Set();
@@ -240,6 +346,9 @@ router.post('/copy-week', requireAuth, requireModerator, async (req, res) => {
               startTime: source.startTime,
               endTime: source.endTime,
               label: source.label,
+              approvalStatus,
+              submittedByName,
+              submittedByRole,
               updatedAt: new Date()
             }
           },
@@ -259,6 +368,14 @@ router.post('/copy-week', requireAuth, requireModerator, async (req, res) => {
       );
     }
 
+    await recordAuditLog({
+      company,
+      reqAuth: req.auth,
+      actionType: 'SHIFTS_COPIED_WEEK',
+      targetName: `${targetWeekKeys[0]} – ${targetWeekKeys[6]}`,
+      summary: `Geçen haftanın vardiya tablosu ${targetWeekKeys[0]} haftasına kopyalandı.`
+    });
+
     const newWeekShifts = await ShiftAssignment.find({
       companyId: company._id,
       ...(employeeId ? { employeeId } : {}),
@@ -266,7 +383,9 @@ router.post('/copy-week', requireAuth, requireModerator, async (req, res) => {
     });
 
     return res.json({
-      message: employeeId
+      message: !isOwner
+        ? 'Geçen hafta vardiyası bu haftaya kopyalandı ve İşletme Sahibi onayına gönderildi.'
+        : employeeId
         ? 'Personelin geçen hafta vardiyası bu haftaya kopyalandı.'
         : 'Tüm ekibin geçen hafta vardiya tablosu bu haftaya kopyalandı.',
       shifts: newWeekShifts

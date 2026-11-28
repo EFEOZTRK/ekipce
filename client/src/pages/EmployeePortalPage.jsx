@@ -14,12 +14,40 @@ import {
   X,
   Megaphone,
   Check,
-  Camera
+  Camera,
+  Shield,
+  Fingerprint,
+  MapPin,
+  ArrowRightLeft
 } from 'lucide-react';
 import api from '../api';
 import CameraQrScanner from '../components/CameraQrScanner';
+import { createDevicePasskey, isWebAuthnSupported } from '../utils/webauthn';
 
-export default function EmployeePortalPage({ session, onLogout }) {
+/**
+ * Helper to request current GPS coordinates with a fast 5s timeout so clock-in never hangs.
+ */
+function captureCurrentGpsPosition() {
+  return new Promise((resolve) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      return resolve({ latitude: null, longitude: null });
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        resolve({
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude
+        });
+      },
+      () => {
+        resolve({ latitude: null, longitude: null });
+      },
+      { enableHighAccuracy: true, timeout: 5000, maximumAge: 30000 }
+    );
+  });
+}
+
+export default function EmployeePortalPage({ session, onLogout, onRefreshSession }) {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const qrTokenFromUrl = searchParams.get('token');
@@ -36,6 +64,7 @@ export default function EmployeePortalPage({ session, onLogout }) {
   const [manualQrInput, setManualQrInput] = useState('');
   const [onlineLoading, setOnlineLoading] = useState(false);
   const [showCameraScanner, setShowCameraScanner] = useState(false);
+  const [bindingPasskey, setBindingPasskey] = useState(false);
 
   // Employee Announcements / Notifications Bar State
   const [announcements, setAnnouncements] = useState([]);
@@ -84,7 +113,12 @@ export default function EmployeePortalPage({ session, onLogout }) {
       setScanState('SCANNING');
       setScanMessage('');
       try {
-        const { data } = await api.post('/attendance/scan', { qrToken: tokenToUse });
+        const coords = await captureCurrentGpsPosition();
+        const { data } = await api.post('/attendance/scan', {
+          qrToken: tokenToUse,
+          latitude: coords.latitude,
+          longitude: coords.longitude
+        });
         setScanState('SUCCESS');
         setScanMessage(data.message);
         setScanResultLog(data.log);
@@ -142,6 +176,36 @@ export default function EmployeePortalPage({ session, onLogout }) {
     setManualQrInput('');
   };
 
+  const handleBindPasskeyNow = async () => {
+    setBindingPasskey(true);
+    setLeaveFeedback(null);
+    try {
+      const pk = await createDevicePasskey({
+        username: employee?.username || 'personel',
+        displayName: `${employee?.firstName || ''} ${employee?.lastName || ''}`.trim()
+      });
+      const { data } = await api.post('/auth/passkey/register', pk);
+      setLeaveFeedback({ type: 'success', msg: data.message });
+      fetchMyStatus();
+      if (onRefreshSession) onRefreshSession();
+    } catch (err) {
+      setLeaveFeedback({
+        type: 'error',
+        msg: err.response?.data?.message || err.message || 'Cihaz kilidi eşleştirilemedi.'
+      });
+    } finally {
+      setBindingPasskey(false);
+    }
+  };
+
+  const handleApproveKvkkNow = async () => {
+    try {
+      const { data } = await api.post('/auth/kvkk-approve');
+      setLeaveFeedback({ type: 'success', msg: data.message });
+      fetchMyStatus();
+    } catch (_) {}
+  };
+
   const handleRequestLeaveSubmit = async (e) => {
     e.preventDefault();
     setLeaveSubmitting(true);
@@ -177,6 +241,13 @@ export default function EmployeePortalPage({ session, onLogout }) {
         </span>
       );
     }
+    if (vac.status === 'PRE_APPROVED') {
+      return (
+        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+          Şube Müdürü Ön Onayladı
+        </span>
+      );
+    }
     if (vac.status === 'REJECTED') {
       return (
         <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-red-500/15 text-red-400 border border-red-500/30">
@@ -191,46 +262,93 @@ export default function EmployeePortalPage({ session, onLogout }) {
     );
   };
 
+  const isBranchManager = Boolean(myStatus?.isBranchManager || employee?.isBranchManager);
+  const firstInToday = myStatus?.firstInToday;
+
   return (
     <div className="min-h-screen bg-discord-darkest text-gray-100 pb-12">
       {/* Mobile Header */}
       <header className="bg-discord-sidebar border-b border-gray-800 px-4 py-3.5 sticky top-0 z-20">
-        <div className="max-w-lg mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3 min-w-0">
             <img
               src="/logo.jpg"
               alt="ekipçe"
               className="w-10 h-10 rounded-xl object-cover bg-white p-0.5 border border-indigo-500/30 shrink-0"
             />
-            <div>
-              <h1 className="text-sm font-bold text-white">
-                {employee?.firstName} {employee?.lastName}
-              </h1>
-              <div className="flex items-center gap-1.5 text-xs text-gray-400">
-                <Building2 className="w-3.5 h-3.5 text-indigo-400" />
-                <span>{company?.name || 'Şirket Personeli'}</span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h1 className="text-sm font-bold text-white truncate">
+                  {employee?.firstName} {employee?.lastName}
+                </h1>
+                {isBranchManager && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0">
+                    Şube Müdürü
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 text-xs text-gray-400 truncate">
+                <Building2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                <span className="truncate">{company?.name || 'Şirket Personeli'}</span>
                 <span>•</span>
-                <span>{employee?.role}</span>
+                <span className="truncate">{employee?.role}</span>
               </div>
             </div>
           </div>
 
-          <button
-            onClick={onLogout}
-            className="p-2 rounded-xl bg-discord-card hover:bg-gray-800 text-gray-400 hover:text-red-400 border border-gray-800 transition"
-            title="Çıkış Yap"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {isBranchManager && (
+              <button
+                type="button"
+                onClick={() => navigate('/panel')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-discord-blurple hover:bg-discord-blurpleHover text-white text-xs font-semibold shadow transition"
+              >
+                <Shield className="w-3.5 h-3.5" />
+                <span>Şube Yönetim Paneli</span>
+              </button>
+            )}
+            <button
+              onClick={onLogout}
+              className="p-2 rounded-xl bg-discord-card hover:bg-gray-800 text-gray-400 hover:text-red-400 border border-gray-800 transition"
+              title="Çıkış Yap"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </header>
 
       <main className="max-w-lg mx-auto px-4 pt-5 space-y-5">
+        {/* Active Temporary Cross-Branch Assignment Banner */}
+        {myStatus?.activeTransfer && (
+          <div className="bg-indigo-500/15 border border-indigo-500/40 rounded-2xl p-4 flex items-start gap-3">
+            <ArrowRightLeft className="w-5 h-5 text-indigo-300 shrink-0 mt-0.5" />
+            <div className="text-xs space-y-1">
+              <div className="font-bold text-white flex items-center gap-2">
+                <span>🔄 Geçici Şube Görevlendirmesi Aktif</span>
+              </div>
+              <p className="text-indigo-200 leading-relaxed">
+                <strong>
+                  {new Date(myStatus.activeTransfer.startDate).toLocaleDateString('tr-TR')} –{' '}
+                  {new Date(myStatus.activeTransfer.endDate).toLocaleDateString('tr-TR')}
+                </strong>{' '}
+                tarihleri arasında <strong>{myStatus.activeTransfer.toCompanyName}</strong> şubesinde görevlendirildiniz. Bu tarihlerde QR giriş/çıkış işlemlerinizi{' '}
+                <strong>{myStatus.activeTransfer.toCompanyName}</strong> Kiosk ekranından yapabilirsiniz.
+              </p>
+              {myStatus.activeTransfer.note && (
+                <div className="text-[11px] text-indigo-300">
+                  Not: {myStatus.activeTransfer.note}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Instant Scan Result Feedback Banner */}
         {scanState === 'SCANNING' && (
           <div className="bg-discord-sidebar border border-indigo-500/40 rounded-2xl p-6 text-center space-y-3">
             <div className="w-10 h-10 border-4 border-discord-blurple border-t-transparent rounded-full animate-spin mx-auto" />
-            <p className="text-sm font-semibold text-white">QR Yoklama Kaydediliyor...</p>
+            <p className="text-sm font-semibold text-white">QR ve Konum Doğrulanıyor...</p>
           </div>
         )}
 
@@ -241,10 +359,22 @@ export default function EmployeePortalPage({ session, onLogout }) {
               <h2 className="text-sm font-bold text-white">İşlem Başarılı!</h2>
               <p className="text-xs text-emerald-200 mt-1">{scanMessage}</p>
               {scanResultLog && (
-                <span className="inline-block mt-2 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">
-                  {scanResultLog.type === 'CHECK_IN' ? 'Mesai Girişi' : 'Mesai Çıkışı'} •{' '}
-                  {scanResultLog.status === 'LATE' ? 'Geç Kalındı' : 'Zamanında'}
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                  <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">
+                    {scanResultLog.type === 'CHECK_IN' ? 'Mesai Girişi' : 'Mesai Çıkışı'} •{' '}
+                    {scanResultLog.status === 'LATE' ? `Geç Kalındı (${scanResultLog.lateMinutes || 0} dk)` : 'Zamanında'}
+                  </span>
+                  {scanResultLog.gps?.verified && (
+                    <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300">
+                      📍 Konum Doğrulandı ({scanResultLog.gps.distanceMeters}m)
+                    </span>
+                  )}
+                  {scanResultLog.gps?.flagged && (
+                    <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300">
+                      ⚠️ {scanResultLog.gps.flagReason}
+                    </span>
+                  )}
+                </div>
               )}
             </div>
           </div>
@@ -275,7 +405,7 @@ export default function EmployeePortalPage({ session, onLogout }) {
           </div>
         )}
 
-        {/* Current Live Status Card */}
+        {/* Company Announcements */}
         {announcements.length > 0 && (
           <div className="bg-discord-sidebar border border-gray-800 rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between">
@@ -341,7 +471,7 @@ export default function EmployeePortalPage({ session, onLogout }) {
           </div>
         )}
 
-        {/* Current Live Status Card */}
+        {/* Current Live Status Card + Late Make-Up (Geç Kalma Telafisi) Indicator */}
         <div className="bg-discord-sidebar border border-gray-800 rounded-2xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-gray-400">
@@ -362,6 +492,19 @@ export default function EmployeePortalPage({ session, onLogout }) {
               {myStatus?.currentlyIn ? 'Mesai İçerisinde (Aktif)' : 'Mesai Dışında'}
             </span>
           </div>
+
+          {firstInToday && (firstInToday.lateMinutes || 0) > 0 && (
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-center justify-between">
+              <div>
+                <div className="font-bold text-amber-300">
+                  ⏱️ Geç Kalma Telafisi ({firstInToday.lateMinutes} dk gecikme)
+                </div>
+                <div className="text-[11px] text-gray-300 mt-0.5">
+                  Bugünkü telafili çıkış saatiniz: <strong className="text-white font-mono">{firstInToday.requiredCheckOutTime}</strong>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Online Check-in Button for 'Online' workMode employees */}
           {employee?.workMode === 'Online' && (
@@ -385,13 +528,13 @@ export default function EmployeePortalPage({ session, onLogout }) {
           )}
         </div>
 
-        {/* This Week's Shift Strip (Bu Haftaki Çalışma Planım) */}
+        {/* This Week's Shift Strip (Bu Haftaki Çalışma Planım) with Branch Tag */}
         {myStatus?.weeklySchedule?.length > 0 && (
           <div className="bg-discord-sidebar border border-gray-800 rounded-2xl p-5 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-bold uppercase tracking-wider text-gray-400 flex items-center gap-2">
                 <Calendar className="w-4 h-4 text-indigo-400" />
-                Bu Haftaki Vardiya & Çalışma Planım
+                Bu Haftaki Vardiya & Şube Planım
               </h3>
               <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-discord-card text-gray-300 border border-gray-700">
                 {myStatus.scheduleType === 'DYNAMIC' ? 'Dinamik Vardiya' : 'Sabit Mesai'}
@@ -405,6 +548,8 @@ export default function EmployeePortalPage({ session, onLogout }) {
                   className={`p-2 rounded-xl border flex flex-col items-center justify-between ${
                     day.isToday
                       ? 'bg-discord-blurple/20 border-indigo-500 text-white'
+                      : day.isTransferredDay
+                      ? 'bg-indigo-500/10 border-indigo-500/40 text-indigo-200'
                       : day.isOffDay
                       ? 'bg-discord-darkest/60 border-gray-800 text-gray-500'
                       : 'bg-discord-card border-gray-800 text-gray-200'
@@ -422,11 +567,76 @@ export default function EmployeePortalPage({ session, onLogout }) {
                       <div className="text-gray-500">{day.endTime}</div>
                     </div>
                   )}
+                  {day.isTransferredDay && (
+                    <span
+                      title={day.branchName}
+                      className="mt-1 text-[8px] font-bold px-1 py-0.5 rounded bg-indigo-500/30 text-indigo-200 truncate max-w-full"
+                    >
+                      🔄 {day.branchName}
+                    </span>
+                  )}
                 </div>
               ))}
             </div>
           </div>
         )}
+
+        {/* Kiosk Camera QR Scanner & Manual Link Card */}
+        <div className="bg-discord-sidebar border border-gray-800 rounded-2xl p-4 sm:p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <QrCode className="w-4 h-4 text-indigo-400 shrink-0" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-gray-400 truncate">
+                Kiosk QR Kod Okutma (GPS Destekli)
+              </h3>
+            </div>
+            {!showCameraScanner && (
+              <button
+                type="button"
+                onClick={() => setShowCameraScanner(true)}
+                className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-discord-blurple hover:bg-discord-blurpleHover text-white text-xs font-semibold transition"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                Kamerayı Aç
+              </button>
+            )}
+          </div>
+
+          {showCameraScanner ? (
+            <CameraQrScanner
+              onScanDetected={(token) => {
+                setShowCameraScanner(false);
+                executeQrScan(token);
+              }}
+              onClose={() => setShowCameraScanner(false)}
+            />
+          ) : (
+            <p className="text-xs text-gray-400 leading-relaxed">
+              İş yerine geldiğinizde <strong>Kamerayı Aç</strong> butonuna dokunarak Kiosk ekranındaki QR kodu okutabilirsiniz. Konum doğrulaması için telefonunuzun GPS servisini açık tutun.
+            </p>
+          )}
+
+          <details className="pt-1 border-t border-gray-800/70 text-xs text-gray-400">
+            <summary className="cursor-pointer hover:text-gray-200 select-none font-medium text-[11px]">
+              Manuel Bağlantı / Anahtar İle Okut (Test)
+            </summary>
+            <form onSubmit={handleManualTokenSubmit} className="pt-2.5 flex gap-2">
+              <input
+                type="text"
+                value={manualQrInput}
+                onChange={(e) => setManualQrInput(e.target.value)}
+                placeholder="Kiosk bağlantısını veya QR anahtarını yapıştırın..."
+                className="flex-1 bg-discord-darkest border border-gray-700 rounded-xl px-3 py-2 text-xs text-white placeholder-gray-500 outline-none focus:border-discord-blurple"
+              />
+              <button
+                type="submit"
+                className="px-3.5 py-2 rounded-xl bg-discord-card hover:bg-gray-700 border border-gray-700 text-white text-xs font-semibold shrink-0 transition"
+              >
+                Okut
+              </button>
+            </form>
+          </details>
+        </div>
 
         {/* Annual Leave & Self-Service Vacation Request Card */}
         <div className="bg-discord-sidebar border border-gray-800 rounded-2xl p-5 space-y-4">
@@ -505,61 +715,59 @@ export default function EmployeePortalPage({ session, onLogout }) {
           </div>
         </div>
 
-        {/* Kiosk Camera QR Scanner & Manual Link Card */}
-        <div className="bg-discord-sidebar border border-gray-800 rounded-2xl p-4 sm:p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <QrCode className="w-4 h-4 text-indigo-400 shrink-0" />
-              <h3 className="text-xs font-bold uppercase tracking-wider text-gray-400 truncate">
-                Kiosk QR Kod Okutma
-              </h3>
-            </div>
-            {!showCameraScanner && (
-              <button
-                type="button"
-                onClick={() => setShowCameraScanner(true)}
-                className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-discord-blurple hover:bg-discord-blurpleHover text-white text-xs font-semibold transition"
-              >
-                <Camera className="w-3.5 h-3.5" />
-                Kamerayı Aç
-              </button>
+        {/* Device Passkey (FaceID / Fingerprint) & KVKK Security Card */}
+        <div className="bg-discord-sidebar border border-gray-800 rounded-2xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-gray-400 flex items-center gap-2">
+              <Fingerprint className="w-4 h-4 text-indigo-400" />
+              Cihaz Kilidi (Parmak İzi / FaceID) & KVKK
+            </h3>
+            {myStatus?.hasPasskey ? (
+              <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                ✓ Cihaz Eşleştirildi
+              </span>
+            ) : (
+              <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                Eşleştirilmedi
+              </span>
             )}
           </div>
 
-          {showCameraScanner ? (
-            <CameraQrScanner
-              onScanDetected={(token) => {
-                setShowCameraScanner(false);
-                executeQrScan(token);
-              }}
-              onClose={() => setShowCameraScanner(false)}
-            />
-          ) : (
-            <p className="text-xs text-gray-400 leading-relaxed">
-              İş yerine geldiğinizde <strong>Kamerayı Aç</strong> butonuna dokunarak Kiosk ekranındaki QR kodu okutabilirsiniz.
+          {myStatus?.hasPasskey ? (
+            <p className="text-xs text-gray-300 leading-relaxed">
+              Hesabınız <strong>{myStatus.passkeyDeviceName || 'Biyometrik Cihaz'}</strong> ile korunuyor. Başka bir cihazdan sizin adınıza giriş yapılamaz. Telefonunuzu değiştirdiğinizde yöneticinizden kilidi sıfırlamasını isteyebilirsiniz.
             </p>
+          ) : (
+            <div className="space-y-2.5">
+              <p className="text-xs text-gray-400 leading-relaxed">
+                Hesabınıza yalnızca kendi telefonunuzdan Parmak İzi veya FaceID ile giriş yapılabilmesi için cihazınızı eşleştirin:
+              </p>
+              {isWebAuthnSupported() && (
+                <button
+                  type="button"
+                  onClick={handleBindPasskeyNow}
+                  disabled={bindingPasskey}
+                  className="w-full py-2.5 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/40 text-indigo-200 text-xs font-semibold flex items-center justify-center gap-2 transition"
+                >
+                  <Fingerprint className="w-4 h-4" />
+                  {bindingPasskey ? 'Parmak İzi / FaceID Doğrulanıyor...' : 'Bu Cihazı Parmak İzi / FaceID ile Eşleştir'}
+                </button>
+              )}
+            </div>
           )}
 
-          <details className="pt-1 border-t border-gray-800/70 text-xs text-gray-400">
-            <summary className="cursor-pointer hover:text-gray-200 select-none font-medium text-[11px]">
-              Manuel Bağlantı / Anahtar İle Okut (Test)
-            </summary>
-            <form onSubmit={handleManualTokenSubmit} className="pt-2.5 flex gap-2">
-              <input
-                type="text"
-                value={manualQrInput}
-                onChange={(e) => setManualQrInput(e.target.value)}
-                placeholder="Kiosk bağlantısını veya QR anahtarını yapıştırın..."
-                className="flex-1 bg-discord-darkest border border-gray-700 rounded-xl px-3 py-2 text-xs text-white placeholder-gray-500 outline-none focus:border-discord-blurple"
-              />
+          {!myStatus?.kvkkApprovedAt && (
+            <div className="pt-2 border-t border-gray-800 flex items-center justify-between text-xs">
+              <span className="text-gray-400">6698 Sayılı KVKK Aydınlatma Metni:</span>
               <button
-                type="submit"
-                className="px-3.5 py-2 rounded-xl bg-discord-card hover:bg-gray-700 border border-gray-700 text-white text-xs font-semibold shrink-0 transition"
+                type="button"
+                onClick={handleApproveKvkkNow}
+                className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 font-semibold text-[11px]"
               >
-                Okut
+                KVKK Metnini Onayla
               </button>
-            </form>
-          </details>
+            </div>
+          )}
         </div>
 
         {/* Recent Logs */}
@@ -580,7 +788,7 @@ export default function EmployeePortalPage({ session, onLogout }) {
                   key={log._id}
                   className="flex items-center justify-between bg-discord-card px-3.5 py-2.5 rounded-xl border border-gray-800 text-xs"
                 >
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span
                       className={`w-2 h-2 rounded-full ${
                         log.type === 'CHECK_IN' ? 'bg-emerald-400' : 'bg-amber-400'
@@ -589,13 +797,22 @@ export default function EmployeePortalPage({ session, onLogout }) {
                     <span className="font-semibold text-white">
                       {log.type === 'CHECK_IN' ? 'Giriş' : 'Çıkış'}
                     </span>
+                    {log.companyId?.name && (
+                      <span className="text-[10px] text-gray-400">({log.companyId.name})</span>
+                    )}
                     {log.status === 'LATE' && (
                       <span className="text-[10px] px-2 py-0.5 rounded bg-red-500/15 text-red-400 font-medium">
-                        Geç
+                        Geç {log.lateMinutes ? `(${log.lateMinutes} dk)` : ''}
+                      </span>
+                    )}
+                    {log.gps?.verified && (
+                      <span className="text-[10px] text-emerald-400 flex items-center gap-0.5">
+                        <MapPin className="w-3 h-3" />
+                        {log.gps.distanceMeters}m
                       </span>
                     )}
                   </div>
-                  <div className="text-gray-400 font-mono">
+                  <div className="text-gray-400 font-mono shrink-0">
                     {new Date(log.timestamp).toLocaleDateString('tr-TR', {
                       day: '2-digit',
                       month: 'short'
@@ -658,7 +875,9 @@ export default function EmployeePortalPage({ session, onLogout }) {
                   className="w-full bg-discord-darkest border border-gray-700 rounded-xl px-3 py-2 text-xs text-white"
                 >
                   <option value="Ücretli">Ücretli (Yıllık İzinden)</option>
-                  <option value="Ücretsiz">Ücretsiz (Acil / Mazeret)</option>
+                  <option value="Ücretsiz">Ücretsiz İzin</option>
+                  <option value="Mazeret">Mazeret İzni</option>
+                  <option value="Raporlu">Raporlu / İstirahat</option>
                 </select>
               </div>
               <div>

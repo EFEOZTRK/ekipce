@@ -3,6 +3,7 @@ const Announcement = require('../models/Announcement');
 const Employee = require('../models/Employee');
 const { requireAuth, requireModerator, requireEmployee, verifyCompanyOwnership } = require('../middleware/auth');
 const { sendAnnouncementEmail } = require('../utils/emailService');
+const { recordAuditLog } = require('../utils/auditLogger');
 
 const router = express.Router();
 
@@ -10,7 +11,7 @@ const router = express.Router();
 router.get('/', requireAuth, requireModerator, async (req, res) => {
   try {
     const { companyId } = req.query;
-    const company = await verifyCompanyOwnership(req.auth.id, companyId);
+    const company = await verifyCompanyOwnership(req.auth, companyId);
     if (!company) {
       return res.status(404).json({ message: 'Şirket bulunamadı.' });
     }
@@ -36,7 +37,7 @@ router.post('/', requireAuth, requireModerator, async (req, res) => {
       return res.status(400).json({ message: 'Duyuru başlığı ve mesaj içeriği zorunludur.' });
     }
 
-    const company = await verifyCompanyOwnership(req.auth.id, companyId);
+    const company = await verifyCompanyOwnership(req.auth, companyId);
     if (!company) {
       return res.status(404).json({ message: 'Şirket bulunamadı.' });
     }
@@ -85,6 +86,14 @@ router.post('/', requireAuth, requireModerator, async (req, res) => {
       emailSentCount
     });
 
+    await recordAuditLog({
+      company,
+      reqAuth: req.auth,
+      actionType: 'ANNOUNCEMENT_CREATED',
+      targetName: title.trim(),
+      summary: `"${title.trim()}" başlıklı duyuru ${targetEmployees.length} personele yayınlandı.`
+    });
+
     const populated = await Announcement.findById(announcement._id)
       .populate('recipientIds', 'firstName lastName role')
       .populate('readBy', 'firstName lastName');
@@ -110,10 +119,18 @@ router.delete('/:id', requireAuth, requireModerator, async (req, res) => {
       return res.status(404).json({ message: 'Duyuru bulunamadı.' });
     }
 
-    const company = await verifyCompanyOwnership(req.auth.id, ann.companyId);
+    const company = await verifyCompanyOwnership(req.auth, ann.companyId);
     if (!company) {
       return res.status(403).json({ message: 'Yetkisiz işlem.' });
     }
+
+    await recordAuditLog({
+      company,
+      reqAuth: req.auth,
+      actionType: 'ANNOUNCEMENT_DELETED',
+      targetName: ann.title,
+      summary: `"${ann.title}" başlıklı duyuru silindi.`
+    });
 
     await ann.deleteOne();
     return res.json({ message: 'Duyuru silindi.' });

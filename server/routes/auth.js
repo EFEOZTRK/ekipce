@@ -5,7 +5,7 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const Company = require('../models/Company');
 const Employee = require('../models/Employee');
-const { JWT_SECRET, requireAuth } = require('../middleware/auth');
+const { JWT_SECRET, requireAuth, requireOwnerOnly, requireEmployee } = require('../middleware/auth');
 const {
   sendModeratorVerificationEmail,
   sendPasswordResetEmail
@@ -101,7 +101,7 @@ router.post('/register', async (req, res) => {
   }
 });
 
-// POST /api/auth/verify-email — Confirm Moderator email & clear 7-day TTL auto-delete timer
+// POST /api/auth/verify-email
 router.post('/verify-email', async (req, res) => {
   try {
     const { token } = req.body;
@@ -124,7 +124,7 @@ router.post('/verify-email', async (req, res) => {
     user.isEmailVerified = true;
     user.emailVerificationTokenHash = null;
     user.emailVerificationExpires = null;
-    user.unverifiedExpiresAt = null; // Prevents MongoDB TTL from deleting the verified account
+    user.unverifiedExpiresAt = null;
     await user.save();
 
     const authToken = signAuthToken({ id: user._id.toString(), role: 'MODERATOR' });
@@ -138,7 +138,8 @@ router.post('/verify-email', async (req, res) => {
         _id: user._id,
         name: user.name,
         email: user.email,
-        subscription: user.subscription
+        subscription: user.subscription,
+        dailyReportSettings: user.dailyReportSettings
       }
     });
   } catch (err) {
@@ -147,7 +148,7 @@ router.post('/verify-email', async (req, res) => {
   }
 });
 
-// POST /api/auth/resend-verification — Resend Moderator verification email
+// POST /api/auth/resend-verification
 router.post('/resend-verification', async (req, res) => {
   try {
     const { email } = req.body;
@@ -188,10 +189,10 @@ router.post('/resend-verification', async (req, res) => {
   }
 });
 
-// POST /api/auth/login — Unified Moderator & Employee login
+// POST /api/auth/login — Unified Moderator & Employee login (with Passkey / Biometric Device Lock check)
 router.post('/login', async (req, res) => {
   try {
-    const { identifier, email, username, password, loginType } = req.body;
+    const { identifier, email, username, password, loginType, passkeyCredentialId } = req.body;
     const rawId = (identifier || email || username || '').trim();
 
     if (!rawId || !password) {
@@ -200,7 +201,7 @@ router.post('/login', async (req, res) => {
 
     const normalizedId = rawId.toLowerCase();
 
-    // 1. Check Moderator login first (unless explicitly employee-only)
+    // 1. Check Moderator login first
     if (loginType !== 'EMPLOYEE') {
       const moderator = await User.findOne({ email: normalizedId });
       if (moderator) {
@@ -224,7 +225,8 @@ router.post('/login', async (req, res) => {
               _id: moderator._id,
               name: moderator.name,
               email: moderator.email,
-              subscription: moderator.subscription
+              subscription: moderator.subscription,
+              dailyReportSettings: moderator.dailyReportSettings
             }
           });
         }
@@ -235,8 +237,6 @@ router.post('/login', async (req, res) => {
     }
 
     // 2. Check active Employee profiles
-    // Only query active profiles (isActive: true, accountStatus: 'ACTIVE') so archived
-    // profiles from past companies are ignored and deactivated employees get GENERIC_AUTH_ERROR.
     const activeEmployees = await Employee.find({
       isActive: true,
       accountStatus: 'ACTIVE',
@@ -245,7 +245,7 @@ router.post('/login', async (req, res) => {
         { username: rawId },
         { username: normalizedId }
       ]
-    }).populate('companyId', 'name logoUrl settings');
+    }).populate('companyId', 'name logoUrl location settings');
 
     if (!activeEmployees.length) {
       return res.status(401).json({ message: GENERIC_AUTH_ERROR });
@@ -261,6 +261,28 @@ router.post('/login', async (req, res) => {
 
     if (!matchedEmployee) {
       return res.status(401).json({ message: GENERIC_AUTH_ERROR });
+    }
+
+    // 3. Enforce Biometric Passkey (Parmak İzi / FaceID) at Account Entry if the employee has bound their phone!
+    const boundCredentialId = matchedEmployee.passkey?.credentialId;
+    if (boundCredentialId) {
+      if (!passkeyCredentialId) {
+        // Tell the frontend to pop up the phone's FaceID / Fingerprint verification prompt for this credentialId
+        return res.status(200).json({
+          requiresPasskey: true,
+          credentialId: boundCredentialId,
+          employeeName: `${matchedEmployee.firstName} ${matchedEmployee.lastName}`,
+          message: 'Hesabınıza girişi tamamlamak için lütfen telefonunuzun Parmak İzi / FaceID doğrulamasını onaylayın.'
+        });
+      }
+
+      if (String(passkeyCredentialId) !== String(boundCredentialId)) {
+        return res.status(403).json({
+          code: 'PASSKEY_MISMATCH',
+          message:
+            'Bu personel hesabı başka bir telefona (Parmak İzi / FaceID) kilitlidir. Başkasının telefonundan giriş yapılamaz!'
+        });
+      }
     }
 
     const token = signAuthToken({
@@ -286,7 +308,93 @@ router.post('/login', async (req, res) => {
   }
 });
 
-// POST /api/auth/forgot-password — Self-service password reset email for Moderator or Active Employee
+// POST /api/auth/passkey/register — Employee registers their phone's FaceID / Fingerprint Passkey
+router.post('/passkey/register', requireAuth, requireEmployee, async (req, res) => {
+  try {
+    const { credentialId, publicKey, deviceName } = req.body;
+    if (!credentialId) {
+      return res.status(400).json({ message: 'Biyometrik cihaz anahtarı (credentialId) alınamadı.' });
+    }
+
+    const employee = await Employee.findById(req.auth.id);
+    if (!employee) {
+      return res.status(404).json({ message: 'Personel bulunamadı.' });
+    }
+
+    employee.passkey = {
+      credentialId: String(credentialId),
+      publicKey: publicKey || '',
+      deviceName: deviceName || 'Mobil Cihaz (Parmak İzi / FaceID)',
+      registeredAt: new Date()
+    };
+    await employee.save();
+
+    return res.json({
+      message: 'Parmak İzi / FaceID cihaz kilidiniz başarıyla tanımlandı! Artık hesabınıza yalnızca bu cihazdan biyometrik doğrulama ile girilebilir.',
+      passkey: employee.passkey
+    });
+  } catch (err) {
+    console.error('[Auth:PasskeyRegister]', err);
+    return res.status(500).json({ message: 'Parmak izi / FaceID kaydedilirken hata oluştu.' });
+  }
+});
+
+// POST /api/auth/kvkk-approve — Employee approves KVKK consent
+router.post('/kvkk-approve', requireAuth, requireEmployee, async (req, res) => {
+  try {
+    const employee = await Employee.findById(req.auth.id);
+    if (!employee) {
+      return res.status(404).json({ message: 'Personel bulunamadı.' });
+    }
+    employee.kvkkApprovedAt = new Date();
+    await employee.save();
+    return res.json({
+      message: 'KVKK Aydınlatma Metni ve Açık Rıza onayınız kaydedildi.',
+      kvkkApprovedAt: employee.kvkkApprovedAt
+    });
+  } catch (err) {
+    console.error('[Auth:KvkkApprove]', err);
+    return res.status(500).json({ message: 'KVKK onayı kaydedilirken hata oluştu.' });
+  }
+});
+
+// PUT /api/auth/owner-settings — Owner updates account-wide settings (e.g. Daily All-Branches Report Email Time)
+router.put('/owner-settings', requireAuth, requireOwnerOnly, async (req, res) => {
+  try {
+    const { name, dailyReportEnabled, dailyReportSendTime } = req.body;
+    const user = await User.findById(req.auth.id);
+    if (!user) {
+      return res.status(404).json({ message: 'Yönetici hesabı bulunamadı.' });
+    }
+
+    if (name && name.trim()) {
+      user.name = name.trim();
+    }
+
+    user.dailyReportSettings = {
+      enabled: Boolean(dailyReportEnabled),
+      sendTime: dailyReportSendTime || user.dailyReportSettings?.sendTime || '21:00',
+      lastSentDateKey: user.dailyReportSettings?.lastSentDateKey || ''
+    };
+
+    await user.save();
+    return res.json({
+      message: 'Yönetici hesap ve günlük rapor ayarlarınız kaydedildi.',
+      user: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        subscription: user.subscription,
+        dailyReportSettings: user.dailyReportSettings
+      }
+    });
+  } catch (err) {
+    console.error('[Auth:OwnerSettings]', err);
+    return res.status(500).json({ message: 'Ayarlar güncellenirken hata oluştu.' });
+  }
+});
+
+// POST /api/auth/forgot-password
 router.post('/forgot-password', async (req, res) => {
   try {
     const { identifier, accountType } = req.body;
@@ -300,7 +408,6 @@ router.post('/forgot-password', async (req, res) => {
     const tokenHash = hashToken(rawResetToken);
     const expiresInOneHour = new Date(Date.now() + 60 * 60 * 1000);
 
-    // 1. Try Moderator if accountType !== 'EMPLOYEE'
     if (accountType !== 'EMPLOYEE') {
       const moderator = await User.findOne({ email: normalizedId });
       if (moderator) {
@@ -321,7 +428,6 @@ router.post('/forgot-password', async (req, res) => {
       }
     }
 
-    // 2. Try Active Employee
     const employee = await Employee.findOne({
       isActive: true,
       $or: [{ email: normalizedId }, { username: rawId }, { username: normalizedId }]
@@ -349,7 +455,7 @@ router.post('/forgot-password', async (req, res) => {
   }
 });
 
-// POST /api/auth/reset-password — Complete self-service password reset for Moderator or Employee
+// POST /api/auth/reset-password
 router.post('/reset-password', async (req, res) => {
   try {
     const { token, password, accountType } = req.body;
@@ -375,7 +481,6 @@ router.post('/reset-password', async (req, res) => {
       user.passwordHash = await bcrypt.hash(password, 10);
       user.resetPasswordTokenHash = null;
       user.resetPasswordExpires = null;
-      // Also mark email verified since they proved inbox ownership
       user.isEmailVerified = true;
       user.unverifiedExpiresAt = null;
       await user.save();
@@ -383,7 +488,6 @@ router.post('/reset-password', async (req, res) => {
       return res.json({ message: 'Yönetici şifreniz başarıyla güncellendi. Giriş yapabilirsiniz.' });
     }
 
-    // Employee reset
     const employee = await Employee.findOne({
       inviteTokenHash: tokenHash,
       inviteTokenExpires: { $gt: new Date() },
@@ -408,7 +512,7 @@ router.post('/reset-password', async (req, res) => {
   }
 });
 
-// GET /api/auth/verify-invite?token=... (Validate Option B 24h employee invite token)
+// GET /api/auth/verify-invite?token=...
 router.get('/verify-invite', async (req, res) => {
   try {
     const { token } = req.query;
@@ -426,7 +530,8 @@ router.get('/verify-invite', async (req, res) => {
     if (!employee) {
       return res.status(400).json({
         expired: true,
-        message: 'Bu davet bağlantısının 24 saatlik süresi dolmuş veya daha önce kullanılmış. Lütfen yöneticinizden yeni bir aktivasyon bağlantısı göndermesini isteyin.'
+        message:
+          'Bu davet bağlantısının 24 saatlik süresi dolmuş veya daha önce kullanılmış. Lütfen yöneticinizden yeni bir aktivasyon bağlantısı göndermesini isteyin.'
       });
     }
 
@@ -446,10 +551,10 @@ router.get('/verify-invite', async (req, res) => {
   }
 });
 
-// POST /api/auth/set-password (Employee sets their own password via Option B invite link)
+// POST /api/auth/set-password (Employee sets their password + KVKK approval + optional Passkey registration)
 router.post('/set-password', async (req, res) => {
   try {
-    const { token, password } = req.body;
+    const { token, password, kvkkApproved, passkey } = req.body;
     if (!token || !password) {
       return res.status(400).json({ message: 'Bağlantı anahtarı ve yeni şifre zorunludur.' });
     }
@@ -462,7 +567,7 @@ router.post('/set-password', async (req, res) => {
       inviteTokenHash: tokenHash,
       inviteTokenExpires: { $gt: new Date() },
       isActive: true
-    }).populate('companyId', 'name logoUrl settings');
+    }).populate('companyId', 'name logoUrl location settings');
 
     if (!employee) {
       return res.status(400).json({
@@ -475,6 +580,17 @@ router.post('/set-password', async (req, res) => {
     employee.inviteTokenExpires = null;
     employee.accountStatus = 'ACTIVE';
     employee.mustChangePassword = false;
+    if (kvkkApproved) {
+      employee.kvkkApprovedAt = new Date();
+    }
+    if (passkey && passkey.credentialId) {
+      employee.passkey = {
+        credentialId: String(passkey.credentialId),
+        publicKey: passkey.publicKey || '',
+        deviceName: passkey.deviceName || 'Mobil Cihaz (Parmak İzi / FaceID)',
+        registeredAt: new Date()
+      };
+    }
     await employee.save();
 
     const authToken = signAuthToken({
