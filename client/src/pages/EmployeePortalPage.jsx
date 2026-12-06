@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
   QrCode,
@@ -25,24 +25,42 @@ import CameraQrScanner from '../components/CameraQrScanner';
 import { createDevicePasskey, isWebAuthnSupported } from '../utils/webauthn';
 
 /**
- * Helper to request current GPS coordinates with a fast 5s timeout so clock-in never hangs.
+ * Helper to request current GPS coordinates with high-accuracy first and indoor low-accuracy fallback.
  */
 function captureCurrentGpsPosition() {
   return new Promise((resolve) => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      return resolve({ latitude: null, longitude: null });
+      return resolve({ latitude: null, longitude: null, status: 'unavailable' });
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         resolve({
           latitude: pos.coords.latitude,
-          longitude: pos.coords.longitude
+          longitude: pos.coords.longitude,
+          status: 'granted'
         });
       },
-      () => {
-        resolve({ latitude: null, longitude: null });
+      (err) => {
+        if (err?.code === 1) {
+          // PERMISSION_DENIED
+          return resolve({ latitude: null, longitude: null, status: 'denied' });
+        }
+        // Retry once with enableHighAccuracy: false (better indoors)
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            resolve({
+              latitude: pos.coords.latitude,
+              longitude: pos.coords.longitude,
+              status: 'granted'
+            });
+          },
+          () => {
+            resolve({ latitude: null, longitude: null, status: 'unavailable' });
+          },
+          { enableHighAccuracy: false, timeout: 4000, maximumAge: 60000 }
+        );
       },
-      { enableHighAccuracy: true, timeout: 5000, maximumAge: 30000 }
+      { enableHighAccuracy: true, timeout: 6000, maximumAge: 30000 }
     );
   });
 }
@@ -64,7 +82,13 @@ export default function EmployeePortalPage({ session, onLogout, onRefreshSession
   const [manualQrInput, setManualQrInput] = useState('');
   const [onlineLoading, setOnlineLoading] = useState(false);
   const [showCameraScanner, setShowCameraScanner] = useState(false);
+  const [initialCameraStream, setInitialCameraStream] = useState(null);
+  const [openingCamera, setOpeningCamera] = useState(false);
   const [bindingPasskey, setBindingPasskey] = useState(false);
+
+  // Explicit GPS permission & cached coordinates state
+  const [gpsStatus, setGpsStatus] = useState('idle'); // 'idle' | 'requesting' | 'granted' | 'denied' | 'unavailable'
+  const cachedGpsRef = useRef({ latitude: null, longitude: null, capturedAt: 0 });
 
   // Employee Announcements / Notifications Bar State
   const [announcements, setAnnouncements] = useState([]);
@@ -108,12 +132,88 @@ export default function EmployeePortalPage({ session, onLogout, onRefreshSession
     } catch (_) {}
   };
 
+  const requestGpsPermission = useCallback(async () => {
+    setGpsStatus('requesting');
+    const result = await captureCurrentGpsPosition();
+    if (result.latitude !== null && result.longitude !== null) {
+      cachedGpsRef.current = {
+        latitude: result.latitude,
+        longitude: result.longitude,
+        capturedAt: Date.now()
+      };
+      setGpsStatus('granted');
+      return result;
+    }
+    setGpsStatus(result.status || 'denied');
+    return result;
+  }, []);
+
+  // Check current geolocation permission on mount (without blocking) & pre-warm GPS if already granted
+  useEffect(() => {
+    if (typeof navigator === 'undefined') return;
+    if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+      navigator.permissions
+        .query({ name: 'geolocation' })
+        .then((perm) => {
+          if (perm.state === 'granted') {
+            requestGpsPermission();
+          } else if (perm.state === 'denied') {
+            setGpsStatus('denied');
+          }
+        })
+        .catch(() => {});
+    }
+  }, [requestGpsPermission]);
+
+  const handleOpenCameraClick = async () => {
+    // 1. Trigger GPS location permission right inside the user tap gesture (critical for iOS Safari)
+    if (gpsStatus !== 'granted') {
+      requestGpsPermission();
+    }
+
+    // 2. Request camera stream directly inside the user click gesture so iOS Safari immediately shows the permission prompt
+    if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {
+      setOpeningCamera(true);
+      try {
+        let stream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' } },
+            audio: false
+          });
+        } catch (err) {
+          if (err?.name === 'OverconstrainedError' || err?.name === 'NotFoundError') {
+            stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          } else {
+            throw err;
+          }
+        }
+        setInitialCameraStream(stream);
+      } catch (_) {
+        // Let CameraQrScanner display the detailed permission error & retry/photo fallback
+        setInitialCameraStream(null);
+      } finally {
+        setOpeningCamera(false);
+        setShowCameraScanner(true);
+      }
+    } else {
+      setInitialCameraStream(null);
+      setShowCameraScanner(true);
+    }
+  };
+
   const executeQrScan = useCallback(
     async (tokenToUse) => {
       setScanState('SCANNING');
       setScanMessage('');
       try {
-        const coords = await captureCurrentGpsPosition();
+        // Reuse recent cached GPS (< 60s old) or capture a fresh GPS reading now
+        const cached = cachedGpsRef.current;
+        let coords =
+          cached.latitude !== null && Date.now() - cached.capturedAt < 60000
+            ? { latitude: cached.latitude, longitude: cached.longitude }
+            : await requestGpsPermission();
+
         const { data } = await api.post('/attendance/scan', {
           qrToken: tokenToUse,
           latitude: coords.latitude,
@@ -132,7 +232,7 @@ export default function EmployeePortalPage({ session, onLogout, onRefreshSession
         navigate('/m', { replace: true });
       }
     },
-    [fetchMyStatus, navigate]
+    [fetchMyStatus, navigate, requestGpsPermission]
   );
 
   useEffect(() => {
@@ -593,22 +693,62 @@ export default function EmployeePortalPage({ session, onLogout, onRefreshSession
             {!showCameraScanner && (
               <button
                 type="button"
-                onClick={() => setShowCameraScanner(true)}
-                className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-discord-blurple hover:bg-discord-blurpleHover text-white text-xs font-semibold transition"
+                disabled={openingCamera}
+                onClick={handleOpenCameraClick}
+                className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-discord-blurple hover:bg-discord-blurpleHover disabled:opacity-60 text-white text-xs font-semibold transition"
               >
                 <Camera className="w-3.5 h-3.5" />
-                Kamerayı Aç
+                {openingCamera ? 'İzin İsteniyor...' : 'Kamerayı Aç'}
+              </button>
+            )}
+          </div>
+
+          {/* Explicit GPS Permission & Status Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-discord-card border border-gray-800 text-[11px]">
+            <div className="flex items-center gap-1.5 text-gray-300">
+              <MapPin
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  gpsStatus === 'granted'
+                    ? 'text-emerald-400'
+                    : gpsStatus === 'denied'
+                    ? 'text-red-400'
+                    : 'text-amber-400'
+                }`}
+              />
+              <span>
+                {gpsStatus === 'granted'
+                  ? 'GPS Konum İzni Aktif (Doğrulamaya Hazır)'
+                  : gpsStatus === 'requesting'
+                  ? 'Konum bilgisi alınıyor...'
+                  : gpsStatus === 'denied'
+                  ? 'Konum İzni Engelli (Tarayıcı ayarlarından açabilirsiniz)'
+                  : 'QR okutmadan önce GPS konum izni vermeniz önerilir.'}
+              </span>
+            </div>
+            {gpsStatus !== 'granted' && (
+              <button
+                type="button"
+                onClick={requestGpsPermission}
+                disabled={gpsStatus === 'requesting'}
+                className="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 font-semibold transition shrink-0"
+              >
+                {gpsStatus === 'requesting' ? 'Alınıyor...' : '📍 Konum İzni Ver'}
               </button>
             )}
           </div>
 
           {showCameraScanner ? (
             <CameraQrScanner
+              initialStream={initialCameraStream}
               onScanDetected={(token) => {
                 setShowCameraScanner(false);
+                setInitialCameraStream(null);
                 executeQrScan(token);
               }}
-              onClose={() => setShowCameraScanner(false)}
+              onClose={() => {
+                setShowCameraScanner(false);
+                setInitialCameraStream(null);
+              }}
             />
           ) : (
             <p className="text-xs text-gray-400 leading-relaxed">

@@ -10,11 +10,11 @@ const attendanceLogSchema = new mongoose.Schema({
   status: { type: String, enum: ['ON_TIME', 'LATE', 'EARLY_LEAVE'], default: 'ON_TIME' },
   method: { type: String, enum: ['QR_KIOSK', 'ONLINE_PORTAL', 'MANUAL_MODERATOR'], default: 'QR_KIOSK' },
 
-  // Minute-level tracking & Late Make-up requirement
+  // Minute-level tracking & Late Make-up requirement ("HH:mm")
   lateMinutes: { type: Number, default: 0 },
   earlyLeaveMinutes: { type: Number, default: 0 },
   overtimeMinutes: { type: Number, default: 0 },
-  requiredCheckOutTime: { type: Date, default: null },
+  requiredCheckOutTime: { type: String, default: '' },
 
   // GPS Location Verification & Option B Warning Flag
   gps: {

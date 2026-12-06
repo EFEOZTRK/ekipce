@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import jsQR from 'jsqr';
-import { Camera, RefreshCw, X, Upload, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { RefreshCw, X, Upload, AlertTriangle, Camera } from 'lucide-react';
 
 /**
  * Extracts either the `token` query param from a `/scan?token=...` URL or returns raw QR string.
@@ -20,18 +20,38 @@ function extractQrToken(rawText) {
   return trimmed;
 }
 
-export default function CameraQrScanner({ onScanDetected, onClose }) {
+function describeCameraError(err) {
+  const name = err?.name || '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+    return 'Kamera izni reddedildi. Tarayıcı adres çubuğundaki kilit/ayar simgesinden (iPhone Safari: "aA" veya Ayarlar > Safari > Kamera) bu site için Kamera iznini açıp "Tekrar Dene" butonuna basın.';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return 'Cihazınızda kullanılabilir bir kamera bulunamadı. Aşağıdaki "Fotoğraf Çek / Seç" butonunu kullanabilirsiniz.';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return 'Kamera şu anda başka bir uygulama tarafından kullanılıyor. Diğer uygulamaları kapatıp "Tekrar Dene" butonuna basın.';
+  }
+  return 'Kameraya ulaşılamadı. Lütfen tarayıcı kamera iznini onaylayın ya da aşağıdaki "Fotoğraf Çek / Seç" butonunu kullanın.';
+}
+
+export default function CameraQrScanner({ initialStream = null, onScanDetected, onClose }) {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
   const rafRef = useRef(null);
+  const watchdogRef = useRef(null);
   const detectedRef = useRef(false);
+  const consumedInitialRef = useRef(false);
 
   const [facingMode, setFacingMode] = useState('environment'); // 'environment' (back) | 'user' (front)
   const [cameraError, setCameraError] = useState('');
   const [starting, setStarting] = useState(true);
 
   const stopCamera = useCallback(() => {
+    if (watchdogRef.current) {
+      clearTimeout(watchdogRef.current);
+      watchdogRef.current = null;
+    }
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -39,6 +59,9 @@ export default function CameraQrScanner({ onScanDetected, onClose }) {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
     }
   }, []);
 
@@ -59,10 +82,14 @@ export default function CameraQrScanner({ onScanDetected, onClose }) {
     const video = videoRef.current;
     const canvas = canvasRef.current;
 
-    if (video && canvas && video.readyState === video.HAVE_ENOUGH_DATA) {
+    if (video && canvas && video.readyState >= video.HAVE_CURRENT_DATA) {
       const width = video.videoWidth;
       const height = video.videoHeight;
       if (width > 0 && height > 0) {
+        if (watchdogRef.current) {
+          clearTimeout(watchdogRef.current);
+          watchdogRef.current = null;
+        }
         canvas.width = width;
         canvas.height = height;
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -82,47 +109,105 @@ export default function CameraQrScanner({ onScanDetected, onClose }) {
     rafRef.current = requestAnimationFrame(scanVideoFrame);
   }, [handleDecodedValue]);
 
-  const startCamera = useCallback(async () => {
-    stopCamera();
-    setCameraError('');
-    setStarting(true);
+  const attachStreamToVideo = useCallback(
+    async (stream) => {
+      streamRef.current = stream;
+      const video = videoRef.current;
+      if (!video) return;
 
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setStarting(false);
-      setCameraError(
-        'Tarayıcınız canlı kamera erişimini desteklemiyor veya güvenli bağlantı (HTTPS / localhost) gerekiyor. Aşağıdaki "Kamera İle Fotoğraf Çek" butonunu kullanabilirsiniz.'
-      );
-      return;
-    }
+      video.srcObject = stream;
+      video.muted = true;
+      video.playsInline = true;
+      video.setAttribute('playsinline', 'true');
+      video.setAttribute('webkit-playsinline', 'true');
+      video.setAttribute('muted', 'true');
 
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: facingMode },
-          width: { ideal: 720 },
-          height: { ideal: 720 }
-        },
-        audio: false
+      // Wait briefly for metadata on iOS Safari before calling play()
+      await new Promise((resolve) => {
+        if (video.readyState >= 1) {
+          resolve();
+          return;
+        }
+        const onLoaded = () => {
+          video.removeEventListener('loadedmetadata', onLoaded);
+          resolve();
+        };
+        video.addEventListener('loadedmetadata', onLoaded, { once: true });
+        setTimeout(resolve, 1500);
       });
 
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.setAttribute('playsinline', 'true');
-        await videoRef.current.play();
+      try {
+        await video.play();
+      } catch (playErr) {
+        console.warn('[CameraQrScanner:play]', playErr);
       }
+
       setStarting(false);
       rafRef.current = requestAnimationFrame(scanVideoFrame);
-    } catch (err) {
-      setStarting(false);
-      setCameraError(
-        'Kamera izni reddedildi veya kameraya ulaşılamadı. Lütfen tarayıcı kamera iznini onaylayın ya da aşağıdaki butonla QR fotoğrafını çekin.'
-      );
-    }
-  }, [facingMode, scanVideoFrame, stopCamera]);
+
+      // Watchdog: if no actual video frames appear after 5s, notify the user instead of staying blank
+      watchdogRef.current = setTimeout(() => {
+        if (videoRef.current && videoRef.current.videoWidth === 0 && !detectedRef.current) {
+          setCameraError(
+            'Kamera görüntüsü alınamadı. Lütfen "Tekrar Dene" butonuna dokunun veya aşağıdaki "Fotoğraf Çek / Seç" seçeneğiyle QR kodu okutun.'
+          );
+        }
+      }, 5000);
+    },
+    [scanVideoFrame]
+  );
+
+  const startCamera = useCallback(
+    async (forceFreshRequest = false) => {
+      stopCamera();
+      setCameraError('');
+      setStarting(true);
+
+      // Use pre-acquired stream from the user's button click gesture on first open (critical for iOS Safari)
+      if (!forceFreshRequest && initialStream && !consumedInitialRef.current) {
+        consumedInitialRef.current = true;
+        await attachStreamToVideo(initialStream);
+        return;
+      }
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setStarting(false);
+        setCameraError(
+          'Tarayıcınız canlı kamera erişimini desteklemiyor veya güvenli bağlantı (HTTPS) gerekiyor. Aşağıdaki "Fotoğraf Çek / Seç" butonunu kullanabilirsiniz.'
+        );
+        return;
+      }
+
+      try {
+        let stream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: facingMode } },
+            audio: false
+          });
+        } catch (constraintErr) {
+          // Fallback to simplest video constraint if facingMode ideal is rejected
+          if (constraintErr?.name === 'OverconstrainedError' || constraintErr?.name === 'NotFoundError') {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: true,
+              audio: false
+            });
+          } else {
+            throw constraintErr;
+          }
+        }
+
+        await attachStreamToVideo(stream);
+      } catch (err) {
+        setStarting(false);
+        setCameraError(describeCameraError(err));
+      }
+    },
+    [facingMode, initialStream, attachStreamToVideo, stopCamera]
+  );
 
   useEffect(() => {
-    startCamera();
+    startCamera(false);
     return () => stopCamera();
   }, [startCamera, stopCamera]);
 
@@ -136,16 +221,25 @@ export default function CameraQrScanner({ onScanDetected, onClose }) {
       const img = new Image();
       img.onload = () => {
         const canvas = canvasRef.current || document.createElement('canvas');
-        canvas.width = img.width;
-        canvas.height = img.height;
+        // Downscale huge mobile camera photos so jsQR decodes fast and accurately
+        const maxDim = 1200;
+        let w = img.width;
+        let h = img.height;
+        if (w > maxDim || h > maxDim) {
+          const ratio = Math.min(maxDim / w, maxDim / h);
+          w = Math.round(w * ratio);
+          h = Math.round(h * ratio);
+        }
+        canvas.width = w;
+        canvas.height = h;
         const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, img.width, img.height);
-        const imageData = ctx.getImageData(0, 0, img.width, img.height);
+        ctx.drawImage(img, 0, 0, w, h);
+        const imageData = ctx.getImageData(0, 0, w, h);
         const code = jsQR(imageData.data, imageData.width, imageData.height);
         if (code && code.data) {
           handleDecodedValue(code.data);
         } else {
-          setCameraError('Çekilen fotoğrafta geçerli bir QR kod okunamadı. Lütfen daha net çekin.');
+          setCameraError('Çekilen fotoğrafta geçerli bir QR kod okunamadı. Lütfen QR kodu yakından ve net çekin.');
         }
       };
       img.src = reader.result;
@@ -165,9 +259,10 @@ export default function CameraQrScanner({ onScanDetected, onClose }) {
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() =>
-              setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'))
-            }
+            onClick={() => {
+              consumedInitialRef.current = true;
+              setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'));
+            }}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-discord-sidebar hover:bg-gray-800 border border-gray-700 text-[11px] font-semibold text-gray-300"
             title="Ön / Arka Kamera Değiştir"
           >
@@ -192,6 +287,7 @@ export default function CameraQrScanner({ onScanDetected, onClose }) {
       <div className="relative w-full aspect-square max-h-72 bg-black rounded-2xl overflow-hidden border border-gray-800 flex items-center justify-center mx-auto">
         <video
           ref={videoRef}
+          autoPlay
           muted
           playsInline
           className="w-full h-full object-cover"
@@ -213,15 +309,23 @@ export default function CameraQrScanner({ onScanDetected, onClose }) {
 
         {starting && (
           <div className="absolute inset-0 bg-discord-darkest/90 flex flex-col items-center justify-center gap-2 text-xs text-gray-300">
-            <div className="w-8 h-8 border-3 border-discord-blurple border-t-transparent rounded-full animate-spin" />
-            <span>Kamera başlatılıyor...</span>
+            <div className="w-8 h-8 border-4 border-discord-blurple border-t-transparent rounded-full animate-spin" />
+            <span>Kamera izni bekleniyor...</span>
           </div>
         )}
 
         {cameraError && (
           <div className="absolute inset-0 bg-discord-darkest/95 p-5 flex flex-col items-center justify-center text-center gap-3">
-            <AlertTriangle className="w-8 h-8 text-amber-400" />
+            <AlertTriangle className="w-8 h-8 text-amber-400 shrink-0" />
             <p className="text-xs text-gray-300 leading-relaxed">{cameraError}</p>
+            <button
+              type="button"
+              onClick={() => startCamera(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-discord-blurple hover:bg-discord-blurpleHover text-white text-xs font-semibold transition"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              Tekrar Dene (İzin İste)
+            </button>
           </div>
         )}
       </div>
