@@ -235,7 +235,7 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
           return list.find((c) => c._id === prev._id) || list[0];
         });
       }
-    } catch (_) {}
+    } catch (_) { }
   }, []);
 
   useEffect(() => {
@@ -304,7 +304,7 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
             return list.find((e) => e._id === prev._id) || prev;
           });
         }
-      } catch (_) {}
+      } catch (_) { }
     },
     [selectedCompany, showArchived, empSearch]
   );
@@ -317,7 +317,7 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
         `/attendance/monthly-summary?companyId=${selectedCompany._id}&month=${selectedMonth}`
       );
       setMonthlyData(data);
-    } catch (_) {}
+    } catch (_) { }
   }, [selectedCompany, selectedMonth]);
 
   // Fetch Kiosk Preview
@@ -326,7 +326,7 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
     try {
       const { data } = await api.get(`/companies/${selectedCompany._id}/kiosk-qr`);
       setKioskPreview(data);
-    } catch (_) {}
+    } catch (_) { }
   }, [selectedCompany]);
 
   // Fetch Billing Status
@@ -334,7 +334,7 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
     try {
       const { data } = await api.get('/billing/status');
       setBillingInfo(data);
-    } catch (_) {}
+    } catch (_) { }
   }, []);
 
   useEffect(() => {
@@ -361,7 +361,7 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
       try {
         const { data } = await api.get(`/vacations?companyId=${selectedCompany._id}&employeeId=${empId}`);
         setEmpVacations(data.vacations || []);
-      } catch (_) {}
+      } catch (_) { }
     },
     [selectedCompany]
   );
@@ -408,7 +408,7 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
           }
         }
         setWeekDraft(map);
-      } catch (_) {}
+      } catch (_) { }
     },
     [selectedCompany]
   );
@@ -887,11 +887,10 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
       {/* Toast Notification */}
       {toast && (
         <div
-          className={`fixed bottom-20 lg:bottom-5 right-4 left-4 sm:left-auto sm:right-5 z-50 px-4 py-3 rounded-xl shadow-2xl border text-xs font-semibold flex items-center gap-2.5 ${
-            toast.type === 'error'
-              ? 'bg-red-950/95 border-red-500/40 text-red-200'
-              : 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200'
-          }`}
+          className={`fixed bottom-20 lg:bottom-5 right-4 left-4 sm:left-auto sm:right-5 z-50 px-4 py-3 rounded-xl shadow-2xl border text-xs font-semibold flex items-center gap-2.5 ${toast.type === 'error'
+            ? 'bg-red-950/95 border-red-500/40 text-red-200'
+            : 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200'
+            }`}
         >
           {toast.type === 'error' ? (
             <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
@@ -943,11 +942,10 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                   setSelectedCompany(comp);
                   setSelectedEmployee(null);
                 }}
-                className={`w-8 h-8 rounded-xl text-xs font-bold flex items-center justify-center transition ${
-                  isSelected
-                    ? 'bg-discord-blurple text-white shadow'
-                    : 'bg-discord-card text-gray-400 border border-gray-800'
-                }`}
+                className={`w-8 h-8 rounded-xl text-xs font-bold flex items-center justify-center transition ${isSelected
+                  ? 'bg-discord-blurple text-white shadow'
+                  : 'bg-discord-card text-gray-400 border border-gray-800'
+                  }`}
               >
                 {initials}
               </button>
@@ -973,9 +971,8 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
 
       {/* SIDEBAR CONTAINER (Fixed Slide-Over on Mobile, Permanent Left Rail + Sidebar on Desktop) */}
       <div
-        className={`fixed inset-y-0 left-0 z-50 flex transition-transform duration-200 ease-out lg:static lg:translate-x-0 shrink-0 ${
-          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        className={`fixed inset-y-0 left-0 z-50 flex transition-transform duration-200 ease-out lg:static lg:translate-x-0 shrink-0 ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
+          }`}
       >
         {/* 1. Leftmost Discord Server Rail (ekipçe Brand Logo -> All Branches Overview + Multi-Company Switcher with Red Notification Bubbles) */}
         <aside className="w-[68px] sm:w-[72px] bg-discord-rail flex flex-col items-center py-4 gap-3 border-r border-gray-800/80 shrink-0">
@@ -992,11 +989,10 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                 ? 'Tüm Şubeler Genel Bakış & Günlük Rapor Ayarları'
                 : 'ekipçe — Şube Yönetim Paneli'
             }
-            className={`relative w-11 h-11 sm:w-12 sm:h-12 rounded-2xl overflow-hidden bg-white p-0.5 shadow-md border transition shrink-0 ${
-              activeNav === 'ALL_BRANCHES'
-                ? 'ring-2 ring-indigo-400 border-indigo-400'
-                : 'border-indigo-500/30 hover:scale-105'
-            }`}
+            className={`relative w-11 h-11 sm:w-12 sm:h-12 rounded-2xl overflow-hidden bg-white p-0.5 shadow-md border transition shrink-0 ${activeNav === 'ALL_BRANCHES'
+              ? 'ring-2 ring-indigo-400 border-indigo-400'
+              : 'border-indigo-500/30 hover:scale-105'
+              }`}
           >
             <img src="/logo.jpg" alt="ekipçe" className="w-full h-full object-contain rounded-xl" />
           </button>
@@ -1022,11 +1018,10 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                   setMobileMenuOpen(false);
                 }}
                 title={`${comp.name}${pendingTotal > 0 ? ` (${pendingTotal} Bekleyen Bildirim)` : ''}`}
-                className={`relative group w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center font-bold text-sm transition-all ${
-                  isSelected
-                    ? 'rounded-2xl bg-discord-blurple text-white shadow-lg shadow-indigo-500/30'
-                    : 'rounded-3xl bg-discord-main text-gray-300 hover:rounded-2xl hover:bg-discord-blurple hover:text-white'
-                }`}
+                className={`relative group w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center font-bold text-sm transition-all ${isSelected
+                  ? 'rounded-2xl bg-discord-blurple text-white shadow-lg shadow-indigo-500/30'
+                  : 'rounded-3xl bg-discord-main text-gray-300 hover:rounded-2xl hover:bg-discord-blurple hover:text-white'
+                  }`}
               >
                 {isSelected && (
                   <span className="absolute -left-3 w-1.5 h-8 bg-white rounded-r-full" />
@@ -1098,11 +1093,10 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                       setActiveNav(item.id);
                       setMobileMenuOpen(false);
                     }}
-                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition ${
-                      active
-                        ? 'bg-discord-active text-white'
-                        : 'text-gray-400 hover:bg-discord-hover hover:text-gray-200'
-                    }`}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition ${active
+                      ? 'bg-discord-active text-white'
+                      : 'text-gray-400 hover:bg-discord-hover hover:text-gray-200'
+                      }`}
                   >
                     <div className="flex items-center gap-3">
                       <Icon className={`w-4 h-4 ${active ? 'text-indigo-400' : 'text-gray-400'}`} />
@@ -1367,9 +1361,9 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                                 <strong className="text-gray-200">
                                   {r.firstCheckInTime
                                     ? new Date(r.firstCheckInTime).toLocaleTimeString('tr-TR', {
-                                        hour: '2-digit',
-                                        minute: '2-digit'
-                                      })
+                                      hour: '2-digit',
+                                      minute: '2-digit'
+                                    })
                                     : '—'}
                                 </strong>
                               </span>
@@ -1378,9 +1372,9 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                                 <strong className="text-gray-200">
                                   {r.lastCheckOutTime
                                     ? new Date(r.lastCheckOutTime).toLocaleTimeString('tr-TR', {
-                                        hour: '2-digit',
-                                        minute: '2-digit'
-                                      })
+                                      hour: '2-digit',
+                                      minute: '2-digit'
+                                    })
                                     : '—'}
                                 </strong>
                               </span>
@@ -1513,17 +1507,17 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                               <td className="py-3 px-4 font-mono text-gray-300 whitespace-nowrap">
                                 {r.firstCheckInTime
                                   ? new Date(r.firstCheckInTime).toLocaleTimeString('tr-TR', {
-                                      hour: '2-digit',
-                                      minute: '2-digit'
-                                    })
+                                    hour: '2-digit',
+                                    minute: '2-digit'
+                                  })
                                   : '—'}
                               </td>
                               <td className="py-3 px-4 font-mono text-gray-300 whitespace-nowrap">
                                 {r.lastCheckOutTime
                                   ? new Date(r.lastCheckOutTime).toLocaleTimeString('tr-TR', {
-                                      hour: '2-digit',
-                                      minute: '2-digit'
-                                    })
+                                    hour: '2-digit',
+                                    minute: '2-digit'
+                                  })
                                   : '—'}
                               </td>
                               <td className="py-3 px-4 text-right whitespace-nowrap">
@@ -1556,9 +1550,8 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                 {/* Left Directory Pane */}
                 <div
-                  className={`${
-                    selectedEmployee ? 'lg:col-span-5' : 'lg:col-span-12'
-                  } bg-discord-sidebar border border-gray-800 rounded-2xl overflow-hidden`}
+                  className={`${selectedEmployee ? 'lg:col-span-5' : 'lg:col-span-12'
+                    } bg-discord-sidebar border border-gray-800 rounded-2xl overflow-hidden`}
                 >
                   <div className="p-3.5 sm:p-4 border-b border-gray-800 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1568,11 +1561,10 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                             setShowArchived(false);
                             setSelectedEmployee(null);
                           }}
-                          className={`whitespace-nowrap px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                            !showArchived
-                              ? 'bg-discord-blurple text-white shadow'
-                              : 'text-gray-400 hover:text-white'
-                          }`}
+                          className={`whitespace-nowrap px-3 py-1.5 rounded-lg text-xs font-semibold transition ${!showArchived
+                            ? 'bg-discord-blurple text-white shadow'
+                            : 'text-gray-400 hover:text-white'
+                            }`}
                         >
                           Aktif Ekip ({empCounts.active})
                         </button>
@@ -1581,11 +1573,10 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                             setShowArchived(true);
                             setSelectedEmployee(null);
                           }}
-                          className={`whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                            showArchived
-                              ? 'bg-amber-600 text-white shadow'
-                              : 'text-gray-400 hover:text-white'
-                          }`}
+                          className={`whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${showArchived
+                            ? 'bg-amber-600 text-white shadow'
+                            : 'text-gray-400 hover:text-white'
+                            }`}
                         >
                           <Archive className="w-3.5 h-3.5 shrink-0" />
                           Arşiv ({empCounts.archived})
@@ -1638,9 +1629,8 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                                 setDrawerTab('GENEL');
                               }
                             }}
-                            className={`p-3.5 sm:p-4 flex items-start gap-3 cursor-pointer transition ${
-                              isSelected ? 'bg-discord-active' : 'hover:bg-discord-hover/60'
-                            }`}
+                            className={`p-3.5 sm:p-4 flex items-start gap-3 cursor-pointer transition ${isSelected ? 'bg-discord-active' : 'hover:bg-discord-hover/60'
+                              }`}
                           >
                             <div className="w-10 h-10 rounded-xl bg-discord-blurple/20 border border-indigo-500/30 text-indigo-300 font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
                               {emp.firstName?.[0]}
@@ -1683,31 +1673,31 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                               {/* Line 3: Pending Leave Request or Expired Invite Resend Action */}
                               {(emp.pendingVacationCount > 0 ||
                                 emp.computedStatus === 'INVITE_EXPIRED') && (
-                                <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                                  {emp.pendingVacationCount > 0 && (
-                                    <span className="whitespace-nowrap inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500 text-gray-950 animate-pulse">
-                                      <Bell className="w-3 h-3" />
-                                      İzin Talebi ({emp.pendingVacationCount})
-                                    </span>
-                                  )}
-                                  {emp.computedStatus === 'INVITE_EXPIRED' && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleSendInviteLink(emp._id);
-                                      }}
-                                      disabled={sendingInviteId === emp._id}
-                                      className="whitespace-nowrap inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-discord-blurple hover:bg-discord-blurpleHover text-white text-[11px] font-semibold"
-                                    >
-                                      <Send className="w-3 h-3" />
-                                      {sendingInviteId === emp._id
-                                        ? 'Gönderiliyor...'
-                                        : 'Yeni Bağlantı Gönder'}
-                                    </button>
-                                  )}
-                                </div>
-                              )}
+                                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                    {emp.pendingVacationCount > 0 && (
+                                      <span className="whitespace-nowrap inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500 text-gray-950 animate-pulse">
+                                        <Bell className="w-3 h-3" />
+                                        İzin Talebi ({emp.pendingVacationCount})
+                                      </span>
+                                    )}
+                                    {emp.computedStatus === 'INVITE_EXPIRED' && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleSendInviteLink(emp._id);
+                                        }}
+                                        disabled={sendingInviteId === emp._id}
+                                        className="whitespace-nowrap inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-discord-blurple hover:bg-discord-blurpleHover text-white text-[11px] font-semibold"
+                                      >
+                                        <Send className="w-3 h-3" />
+                                        {sendingInviteId === emp._id
+                                          ? 'Gönderiliyor...'
+                                          : 'Yeni Bağlantı Gönder'}
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
                             </div>
                           </div>
                         );
@@ -1771,11 +1761,10 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                           <button
                             key={t.id}
                             onClick={() => setDrawerTab(t.id)}
-                            className={`py-3 px-2 flex items-center justify-center gap-1.5 border-b-2 transition ${
-                              drawerTab === t.id
-                                ? 'border-discord-blurple text-white bg-discord-sidebar'
-                                : 'border-transparent text-gray-400 hover:text-gray-200'
-                            }`}
+                            className={`py-3 px-2 flex items-center justify-center gap-1.5 border-b-2 transition ${drawerTab === t.id
+                              ? 'border-discord-blurple text-white bg-discord-sidebar'
+                              : 'border-transparent text-gray-400 hover:text-gray-200'
+                              }`}
                           >
                             <Icon className="w-3.5 h-3.5" />
                             <span>{t.label}</span>
@@ -2017,13 +2006,12 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                                       const { data } = await api.put(`/employees/${selectedEmployee._id}`, updated);
                                       setSelectedEmployee(data.employee);
                                       fetchEmployees(true);
-                                    } catch (_) {}
+                                    } catch (_) { }
                                   }}
-                                  className={`py-2 px-3 rounded-lg text-xs font-semibold transition ${
-                                    (selectedEmployee.scheduleType || 'FIXED') === 'FIXED'
-                                      ? 'bg-discord-blurple text-white shadow'
-                                      : 'text-gray-400 hover:text-white'
-                                  }`}
+                                  className={`py-2 px-3 rounded-lg text-xs font-semibold transition ${(selectedEmployee.scheduleType || 'FIXED') === 'FIXED'
+                                    ? 'bg-discord-blurple text-white shadow'
+                                    : 'text-gray-400 hover:text-white'
+                                    }`}
                                 >
                                   Sabit Mesai (Standart Gün & Saat)
                                 </button>
@@ -2036,13 +2024,12 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                                       const { data } = await api.put(`/employees/${selectedEmployee._id}`, updated);
                                       setSelectedEmployee(data.employee);
                                       fetchEmployees(true);
-                                    } catch (_) {}
+                                    } catch (_) { }
                                   }}
-                                  className={`py-2 px-3 rounded-lg text-xs font-semibold transition ${
-                                    selectedEmployee.scheduleType === 'DYNAMIC'
-                                      ? 'bg-discord-blurple text-white shadow'
-                                      : 'text-gray-400 hover:text-white'
-                                  }`}
+                                  className={`py-2 px-3 rounded-lg text-xs font-semibold transition ${selectedEmployee.scheduleType === 'DYNAMIC'
+                                    ? 'bg-discord-blurple text-white shadow'
+                                    : 'text-gray-400 hover:text-white'
+                                    }`}
                                 >
                                   Dinamik / Değişken Vardiya (Haftalık)
                                 </button>
@@ -2108,11 +2095,10 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                                                 workDays: nextDays
                                               });
                                             }}
-                                            className={`px-3 py-1 rounded-lg text-xs font-semibold border transition ${
-                                              active
-                                                ? 'bg-discord-blurple border-indigo-400 text-white'
-                                                : 'bg-discord-darkest border-gray-700 text-gray-400'
-                                            }`}
+                                            className={`px-3 py-1 rounded-lg text-xs font-semibold border transition ${active
+                                              ? 'bg-discord-blurple border-indigo-400 text-white'
+                                              : 'bg-discord-darkest border-gray-700 text-gray-400'
+                                              }`}
                                           >
                                             {item.label}
                                           </button>
@@ -2281,11 +2267,10 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                                       key={preset.id}
                                       type="button"
                                       onClick={() => setActivePreset(preset)}
-                                      className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition ${
-                                        selected
-                                          ? 'ring-2 ring-white ' + preset.color
-                                          : 'opacity-75 hover:opacity-100 ' + preset.color
-                                      }`}
+                                      className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition ${selected
+                                        ? 'ring-2 ring-white ' + preset.color
+                                        : 'opacity-75 hover:opacity-100 ' + preset.color
+                                        }`}
                                     >
                                       {preset.label}{' '}
                                       {!preset.isOffDay && preset.id !== 'CUSTOM'
@@ -2361,11 +2346,10 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                                     key={day.dateKey}
                                     type="button"
                                     onClick={() => handlePaintDayShift(day.dateKey)}
-                                    className={`p-2 rounded-xl border text-center transition flex flex-col items-center justify-between min-h-[92px] ${
-                                      day.isOffDay
-                                        ? 'bg-discord-darkest/70 border-gray-800 text-gray-500 hover:border-gray-600'
-                                        : 'bg-discord-sidebar border-indigo-500/40 text-white hover:border-indigo-400'
-                                    }`}
+                                    className={`p-2 rounded-xl border text-center transition flex flex-col items-center justify-between min-h-[92px] ${day.isOffDay
+                                      ? 'bg-discord-darkest/70 border-gray-800 text-gray-500 hover:border-gray-600'
+                                      : 'bg-discord-sidebar border-indigo-500/40 text-white hover:border-indigo-400'
+                                      }`}
                                   >
                                     <div className="text-[10px] font-bold uppercase">{day.dayShort}</div>
                                     <div className="text-[10px] text-gray-400">{day.dayNum}</div>
@@ -2585,19 +2569,18 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                                         {v.type} ({v.durationType} • {v.daysCount} gün)
                                       </span>
                                       <span
-                                        className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
-                                          v.status === 'APPROVED'
-                                            ? 'bg-emerald-500/15 text-emerald-400'
-                                            : v.status === 'REJECTED'
+                                        className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${v.status === 'APPROVED'
+                                          ? 'bg-emerald-500/15 text-emerald-400'
+                                          : v.status === 'REJECTED'
                                             ? 'bg-red-500/15 text-red-400'
                                             : 'bg-amber-500/15 text-amber-300'
-                                        }`}
+                                          }`}
                                       >
                                         {v.status === 'APPROVED'
                                           ? 'Onaylandı'
                                           : v.status === 'REJECTED'
-                                          ? 'Reddedildi'
-                                          : 'Onay Bekliyor'}
+                                            ? 'Reddedildi'
+                                            : 'Onay Bekliyor'}
                                       </span>
                                       <span className="text-[10px] text-gray-500">
                                         ({v.createdBy === 'EMPLOYEE' ? 'Personel Talebi' : 'Yönetici'})
@@ -2731,8 +2714,8 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                                 {sendingInviteId === selectedEmployee._id
                                   ? 'E-posta Gönderiliyor...'
                                   : selectedEmployee.accountStatus === 'ACTIVE'
-                                  ? 'Şifre Sıfırlama Bağlantısı Gönder (Resend)'
-                                  : 'Yeni 24 Saatlik Aktivasyon Bağlantısı Gönder'}
+                                    ? 'Şifre Sıfırlama Bağlantısı Gönder (Resend)'
+                                    : 'Yeni 24 Saatlik Aktivasyon Bağlantısı Gönder'}
                               </button>
                             </div>
                           )}
@@ -2880,11 +2863,10 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                                   selectedMonthlyRow?.employee?._id === r.employee._id ? null : r
                                 )
                               }
-                              className={`cursor-pointer transition ${
-                                selectedMonthlyRow?.employee?._id === r.employee._id
-                                  ? 'bg-discord-active'
-                                  : 'hover:bg-discord-hover/40'
-                              }`}
+                              className={`cursor-pointer transition ${selectedMonthlyRow?.employee?._id === r.employee._id
+                                ? 'bg-discord-active'
+                                : 'hover:bg-discord-hover/40'
+                                }`}
                             >
                               <td className="py-3 px-4 font-semibold text-white">
                                 <div className="flex items-center gap-1.5">
@@ -2964,15 +2946,14 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                       {Object.entries(selectedMonthlyRow.dailyMap || {}).map(([dayKey, info]) => (
                         <div
                           key={dayKey}
-                          className={`p-2.5 rounded-xl border text-xs flex flex-col justify-between ${
-                            info.status === 'PRESENT'
-                              ? 'bg-emerald-500/10 border-emerald-500/30'
-                              : info.status === 'LATE'
+                          className={`p-2.5 rounded-xl border text-xs flex flex-col justify-between ${info.status === 'PRESENT'
+                            ? 'bg-emerald-500/10 border-emerald-500/30'
+                            : info.status === 'LATE'
                               ? 'bg-red-500/10 border-red-500/30'
                               : info.status === 'VACATION'
-                              ? 'bg-indigo-500/15 border-indigo-500/30'
-                              : 'bg-discord-card border-gray-800 opacity-75'
-                          }`}
+                                ? 'bg-indigo-500/15 border-indigo-500/30'
+                                : 'bg-discord-card border-gray-800 opacity-75'
+                            }`}
                         >
                           <div className="flex items-center justify-between">
                             <span className="font-mono font-bold text-white">{dayKey.slice(-2)}</span>
@@ -3191,11 +3172,10 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                                 : [...settingsForm.workDays, item.day];
                               setSettingsForm({ ...settingsForm, workDays: nextDays });
                             }}
-                            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition ${
-                              active
-                                ? 'bg-discord-blurple border-indigo-400 text-white'
-                                : 'bg-discord-darkest border-gray-700 text-gray-400'
-                            }`}
+                            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition ${active
+                              ? 'bg-discord-blurple border-indigo-400 text-white'
+                              : 'bg-discord-darkest border-gray-700 text-gray-400'
+                              }`}
                           >
                             {item.label}
                           </button>
@@ -3428,7 +3408,7 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                   <p className="text-xs text-gray-400 leading-relaxed">
                     {billingInfo?.billingEnabled
                       ? 'İşletme aboneliğinizi PayTR güvencesiyle buradan yönetebilirsiniz.'
-                      : 'Uygulamamız şu anda tüm işletmeler için ücretsizdir. İleride abonelik modeli aktif edildiğinde (BILLING_ENABLED=true) PayTR ödeme ekranı bu alanda otomatik olarak devreye girecektir.'}
+                      : 'Uygulamamız şu anda tüm işletmeler için ücretsizdir. İleride abonelik modeli aktif edildiğinde, ödeme ekranı bu alanda otomatik olarak devreye girecektir.'}
                   </p>
                 </div>
               </div>
@@ -3463,9 +3443,8 @@ export default function ModeratorDashboard({ session, onLogout, onRefreshSession
                   setMobileMenuOpen(false);
                 }
               }}
-              className={`relative flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition ${
-                isActive ? 'text-indigo-400' : 'text-gray-400 hover:text-gray-200'
-              }`}
+              className={`relative flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition ${isActive ? 'text-indigo-400' : 'text-gray-400 hover:text-gray-200'
+                }`}
             >
               <Icon className="w-4 h-4" />
               <span>{tab.shortLabel}</span>
